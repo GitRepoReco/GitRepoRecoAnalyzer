@@ -1,0 +1,46 @@
+# Analyseur de dérive : seconde API du projet (port 8000 dans le conteneur, comme GitRepoAPI).
+# Il ne réclame que le compte PostgreSQL de l'analyseur, créé par GitRepoSetup (init-users/40_analyzer_user.py) :
+#   ANALYZER_DB_USER / ANALYZER_DB_PASSWORD  (mêmes variables que celles données à gitreporeco-setup)
+# Le reste a des valeurs par défaut cohérentes avec GitRepoSetup (hôte `postgres`, base `github_data`,
+# table `embedding.repo_embeddings`). Réseau : gitreporeco-net, créé par le compose de GitRepoSetup.
+#
+#   ANALYZER_DB_USER=... ANALYZER_DB_PASSWORD=... docker compose up --build -d analyzer      (ou via un fichier .env)
+#   curl http://localhost:8001/health
+services:
+  analyzer:
+    build:
+      context: .
+      args:
+        APP_VERSION: ${APP_VERSION:-dev}
+    container_name: gitreporeco_analyzer
+    restart: unless-stopped
+    environment:
+      POSTGRES_HOST: ${POSTGRES_HOST:-postgres}
+      POSTGRES_PORT: ${POSTGRES_PORT:-5432}
+      POSTGRES_DB: ${POSTGRES_DB:-github_data}
+      POSTGRES_USER: ${ANALYZER_DB_USER:?définir ANALYZER_DB_USER}
+      POSTGRES_PASSWORD: ${ANALYZER_DB_PASSWORD:?définir ANALYZER_DB_PASSWORD}
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+      # Facultatifs (voir README) : sans eux, secret des jetons généré et conservé en base, premier compte = administrateur
+      AUTH_SECRET: ${AUTH_SECRET:-}
+      ADMIN_USERNAME: ${ADMIN_USERNAME:-}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:-}
+    ports:
+      # Port de l'HÔTE : 8000 est déjà pris par GitRepoAPI. Le reverse proxy pointe vers celui-ci.
+      - "${ANALYZER_PORT:-8001}:8000"
+    # Pas de GPU, mémoire bornée : l'analyse tient dans ~2 Go avec 20 000 vecteurs
+    mem_limit: 2g
+    cpus: 2
+    healthcheck:
+      test: ["CMD", "python", "healthcheck.py"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
+    networks:
+      - gitreporeco-net
+
+networks:
+  gitreporeco-net:
+    name: gitreporeco-net
+    external: true
