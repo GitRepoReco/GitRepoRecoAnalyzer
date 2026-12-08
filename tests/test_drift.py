@@ -115,3 +115,17 @@ def test_plan_matching_balances_star_tiers(world):
     assert plan is not None
     pick, counts, unmatched = plan
     assert len(pick) <= 500 and sum(counts.values()) == len(pick) and unmatched == 0.0
+
+
+
+def test_psi_and_w1_react_to_a_shift_in_stars(world):
+    topics, b = world
+    ids, X, feats = make_data(800, 7, topics)
+    same = b.make_sample(ids, X, feats)
+    shifted = b.make_sample(ids, X, {**feats, "stars": np.asarray(feats["stars"]) * 30 + 5})
+    ref = b.eval.take(np.random.default_rng(1).choice(len(b.eval), 800, replace=False))
+    for name in ("psi_stars", "w1_stars"):
+        fn = INPUT_METRICS[name]
+        assert fn(ref, shifted, b) > 5 * max(fn(ref, same, b), 1e-3), name
+    assert INPUT_METRICS["psi_language"](ref, same, b) < 0.1
+    assert 0 <= EMBEDDING_METRICS["sliced_w1"](ref, same, b) < 0.5

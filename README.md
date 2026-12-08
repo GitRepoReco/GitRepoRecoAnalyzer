@@ -52,12 +52,22 @@ analyzer.baselines · runs · metrics · seen · users   (écriture, tables neuv
 | `frechet` | distance de Fréchet (moyenne + covariance, dans l'espace PCA) | changement de forme du nuage |
 | `mmd2` | MMD² non biaisé, noyau RBF | très sensible aux dérives subtiles |
 | `c2st_auc` | AUC d'un classifieur « référence vs actuel » (0,5 = indiscernables) | dit si les deux populations sont séparables |
+| `sliced_w1` | Wasserstein-1 moyenné sur les axes PCA (en écarts-types de la référence) | de combien il faut « déplacer » la distribution, en moyenne |
 | `cluster_js` | Jensen-Shannon entre les parts des 64 clusters de référence | **interprétable** : le détail liste les clusters qui ont changé, avec leurs topics |
 | `novelty_rate` | part des points plus loin de leur centroïde que le 99ᵉ percentile de référence (attendu ≈ 1 %) | nouveauté |
 | `emerging_clusters` | HDBSCAN sur les points « hors référence », puis extension des groupes trouvés | un nouveau sujet apparaît ; le détail donne taille, topics, exemples |
 
 La divergence de Kullback-Leibler n'est pas utilisée directement : elle n'est pas calculable en 768 dimensions. On la
 remplace par Jensen-Shannon (symétrique, bornée, définie même si un cluster est vide) sur la répartition par clusters.
+
+### Métriques sur les entrées brutes (`inputs`)
+
+Pour chaque variable (stars, longueur du README, de la description, nombre de topics, langage, année de création) : **KS**
+(`ks_*`, écart maximal entre les distributions cumulées), **PSI** (`psi_*`, indice de stabilité de population, déciles de
+la référence) et **Wasserstein-1** (`w1_*`, distance de déplacement ; en log1p pour les grandeurs à queue lourde), plus
+**Jensen-Shannon** pour le langage et l'année (`js_*`). Comme toutes les métriques, elles sont jugées par rapport au
+bruit d'échantillonnage (loi nulle), pas par des seuils fixes (le repère PSI 0,1 / 0,25 est donné à titre indicatif dans
+l'interface).
 
 ### Deux comparaisons : brute et « à popularité égale »
 
