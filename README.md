@@ -224,6 +224,7 @@ exige un jeton partout. Le front envoie `Authorization: Bearer <access_token>` ;
 | `ANALYZE_INTERVAL`, `SEEN_SYNC_INTERVAL` | `86400`, `3600` | périodicité de l'analyse et du relevé des nouveaux repos (`0` = analyse planifiée désactivée) |
 | `AUTO_BASELINE`, `SCHEDULER_ENABLED` | `1`, `1` | première baseline automatique (une fois 95 % encodé), planificateur |
 | `AUTH_SECRET`, `ADMIN_USERNAME`, `ADMIN_PASSWORD` | facultatifs | authentification (voir plus haut) |
+| `REGISTRATION_TOKEN_ADMIN`, `REGISTRATION_TOKEN_VIEWER` | facultatifs | jetons d'inscription (virgules = plusieurs) : le jeton fixe le rôle du compte créé ; dès que l'un est défini, `/auth/register` exige un jeton et « premier compte = admin » est désactivé |
 | `ALLOW_REGISTRATION`, `PUBLIC_READ`, `CORS_ORIGINS` | `1`, `1`, origines du site | accès |
 | `DB_STATEMENT_TIMEOUT_MS`, `DB_API_STATEMENT_TIMEOUT_MS`, `DB_LOCK_TIMEOUT_MS` | `900000`, `15000`, `5000` | garde-fous PostgreSQL |
 

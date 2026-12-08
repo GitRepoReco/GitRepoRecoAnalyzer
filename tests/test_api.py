@@ -312,3 +312,23 @@ def test_private_read_mode(client, monkeypatch):
     monkeypatch.setattr(cfg, "PUBLIC_READ", False)
     assert client.get("/drift/latest").status_code == 401
     assert client.get("/drift/latest", headers=_headers(client, USER, PWD)).status_code in (200, 404)   # autorisé (404 : base vidée par un test précédent)
+
+
+def test_registration_tokens_set_the_role(admin_db, monkeypatch):
+    monkeypatch.setattr(cfg, "AUTH_SECRET", "x" * 40)
+    monkeypatch.setattr(cfg, "REGISTRATION_TOKENS_ADMIN", ["TokAdmin"])
+    monkeypatch.setattr(cfg, "REGISTRATION_TOKENS_VIEWER", ["TokView", "TokView2"])
+    auth._secret = None
+    dbsetup.reset(admin_db, n_base=0)
+    with TestClient(app) as c:
+        def reg(name, token):
+            body = {"username": name, "password": PWD}
+            if token is not None:
+                body["token"] = token
+            return c.post("/auth/register", json=body)
+        assert reg("sans_jeton", None).status_code == 403
+        assert reg("mauvais", "nope").status_code == 403
+        assert reg("viewer_un", "TokView").json()["role"] == "viewer"      # le premier compte n'est PAS admin d'office
+        assert reg("viewer_deux", "TokView2").json()["role"] == "viewer"
+        assert reg("admin_un", "TokAdmin").json()["role"] == "admin"
+        assert reg("admin_deux", "TokAdmin").json()["role"] == "admin"      # plusieurs admins possibles

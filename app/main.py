@@ -6,6 +6,7 @@ la déclencher à la main, et des comptes en base.
 
 Lancer : uvicorn main:app --host 0.0.0.0 --port 8000   (UN SEUL worker : le verrou d'analyse est en mémoire)
 """
+import hmac
 import logging
 import sys
 import threading
@@ -173,6 +174,25 @@ class Credentials(BaseModel):
     password: str = Field(min_length=10, max_length=128)
 
 
+class RegisterRequest(Credentials):
+    token: str | None = Field(default=None, max_length=128)      # jeton d'inscription : fixe le rôle (voir REGISTRATION_TOKEN_*)
+
+
+def _role_for_token(token: str | None) -> str | None:
+    """Rôle donné par un jeton d'inscription ; None si l'inscription n'est pas soumise à jeton. Lève 403 si le jeton est invalide."""
+    admin, viewer = cfg.REGISTRATION_TOKENS_ADMIN, cfg.REGISTRATION_TOKENS_VIEWER
+    if not (admin or viewer):
+        return None
+    given = (token or "").encode()
+    is_admin = any(hmac.compare_digest(given, t.encode()) for t in admin)       # pas d'arrêt anticipé : durée constante
+    is_viewer = any(hmac.compare_digest(given, t.encode()) for t in viewer)
+    if is_admin:
+        return "admin"
+    if is_viewer:
+        return "viewer"
+    raise HTTPException(status_code=403, detail="Jeton d'inscription invalide.")
+
+
 class BaselineRequest(BaseModel):
     name: str | None = Field(default=None, max_length=100)
     force: bool = False        # passer outre la vérification que le corpus est (presque) entièrement encodé
@@ -330,14 +350,15 @@ def _require_auth_enabled() -> None:
 
 
 @app.post("/auth/register", status_code=201)
-def register(body: Credentials) -> dict[str, Any]:
-    """Crée un compte « viewer ». Seule exception : sans ADMIN_USERNAME configuré, le tout premier compte créé devient
-    administrateur."""
+def register(body: RegisterRequest) -> dict[str, Any]:
+    """Crée un compte. Avec des jetons d'inscription configurés (REGISTRATION_TOKEN_ADMIN / _VIEWER), le jeton fixe le rôle.
+    Sans jeton configuré : « viewer », sauf que sans ADMIN_USERNAME le tout premier compte créé devient administrateur."""
     _require_auth_enabled()
     if not cfg.ALLOW_REGISTRATION:
         raise HTTPException(status_code=403, detail="Inscriptions fermées.")
-    return _with_conn(lambda c: auth.register(c, body.username, body.password, role="viewer",
-                                              first_admin=not cfg.ADMIN_USERNAME))
+    role = _role_for_token(body.token)
+    return _with_conn(lambda c: auth.register(c, body.username, body.password, role=role or "viewer",
+                                              first_admin=role is None and not cfg.ADMIN_USERNAME))
 
 
 @app.post("/auth/login")

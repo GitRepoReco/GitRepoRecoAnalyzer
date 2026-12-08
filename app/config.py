@@ -111,6 +111,15 @@ PUBLIC_READ: bool = _bool("PUBLIC_READ", True)
 # /auth/register devient administrateur (seul rôle autorisé à déclencher analyse et baseline) : s'inscrire dès le déploiement.
 ADMIN_USERNAME: str = _str("ADMIN_USERNAME", "")
 ADMIN_PASSWORD: str = os.getenv("ADMIN_PASSWORD", "")
+# Jetons d'inscription (séparés par des virgules). Si au moins un est défini, /auth/register exige un jeton et c'est lui qui fixe
+# le rôle : jeton admin => administrateur, jeton viewer => viewer (plusieurs comptes de chaque rôle). La règle « premier compte
+# = administrateur » est alors désactivée. Sans aucun jeton défini : comportement historique (aucun jeton demandé).
+def _tokens(name: str) -> list[str]:
+    return [t.strip() for t in os.getenv(name, "").split(",") if t.strip()]
+
+
+REGISTRATION_TOKENS_ADMIN: list[str] = _tokens("REGISTRATION_TOKEN_ADMIN")
+REGISTRATION_TOKENS_VIEWER: list[str] = _tokens("REGISTRATION_TOKEN_VIEWER")
 LOGIN_MAX_FAILURES: int = _int("LOGIN_MAX_FAILURES", 5)
 LOGIN_LOCK_SECONDS: int = _int("LOGIN_LOCK_SECONDS", 300)
 CORS_ORIGINS: list[str] = [o.strip().rstrip("/") for o in os.getenv(

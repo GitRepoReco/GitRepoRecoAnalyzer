@@ -25,6 +25,8 @@ services:
       AUTH_SECRET: ${AUTH_SECRET:-}
       ADMIN_USERNAME: ${ADMIN_USERNAME:-}
       ADMIN_PASSWORD: ${ADMIN_PASSWORD:-}
+      REGISTRATION_TOKEN_ADMIN: ${REGISTRATION_TOKEN_ADMIN:-}
+      REGISTRATION_TOKEN_VIEWER: ${REGISTRATION_TOKEN_VIEWER:-}
     ports:
       # Port de l'HÔTE : 8000 est déjà pris par GitRepoAPI. Le reverse proxy pointe vers celui-ci.
       - "${ANALYZER_PORT:-8001}:8000"
