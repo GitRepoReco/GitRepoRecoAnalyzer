@@ -1,7 +1,7 @@
 """Vérification (jamais de DDL) de l'état de la base partagée.
 
 L'analyseur ne crée ni ne modifie aucun objet : le schéma `analyzer` et ses tables sont créés par GitRepoSetup
-(init-scripts/05_schema_analyzer.sql), le rôle par init-users/40_analyzer_user.py. Tant qu'ils manquent, l'API démarre et
+(init-scripts/04_schema_analyzer.sql et 05_schema_analyzer_viz.sql), le rôle par init-users/40_analyzer_user.py. Tant qu'ils manquent, l'API démarre et
 le dit clairement dans GET /status au lieu de planter."""
 import logging
 from typing import Any
@@ -23,11 +23,14 @@ STORE_TABLES = (
     "analyzer.seen",
 )
 AUTH_TABLES = ("analyzer.users", "analyzer.settings")
+# Visualisation : volontairement À PART de STORE_TABLES, pour que l'analyse de dérive ne dépende pas de ces tables (déploiement progressif)
+VIZ_TABLES = ("analyzer.projections", "analyzer.projection_points")
 OWN_PRIVILEGES = ("SELECT", "INSERT", "UPDATE", "DELETE")
 SEQUENCE_COLUMNS = {
     "analyzer.baselines": "id",
     "analyzer.runs": "id",
     "analyzer.users": "id",
+    "analyzer.projections": "id",
 }
 
 
@@ -63,7 +66,7 @@ def _check_tables(cur, tables: tuple[str, ...], privileges: tuple[str, ...], usa
 
 def check_database(conn: DBConn) -> dict[str, Any]:
     """État de préparation de la base, par fonctionnalité. Lecture seule, ne lève pas d'exception métier."""
-    report: dict[str, Any] = {"current_user": None, "reads": [], "store": [], "auth": [], "schemas": []}
+    report: dict[str, Any] = {"current_user": None, "reads": [], "store": [], "auth": [], "viz": [], "schemas": []}
     try:
         with conn.cursor() as cur:
             cur.execute("SELECT current_user")
@@ -82,6 +85,7 @@ def check_database(conn: DBConn) -> dict[str, Any]:
             report["reads"] = _check_tables(cur, READ_TABLES, ("SELECT",), usable)
             report["store"] = _check_tables(cur, STORE_TABLES, OWN_PRIVILEGES, usable)
             report["auth"] = _check_tables(cur, AUTH_TABLES, OWN_PRIVILEGES, usable)
+            report["viz"] = _check_tables(cur, VIZ_TABLES, OWN_PRIVILEGES, usable)
         conn.commit()
     except psycopg2.Error as exc:
         conn.rollback()
@@ -89,4 +93,5 @@ def check_database(conn: DBConn) -> dict[str, Any]:
     report["analysis_ready"] = not (report["schemas"] or report["reads"] or report["store"])
     report["auth_ready"] = not (report["schemas"] or report["auth"])
     report["store_ready"] = not (report["schemas"] or report["store"])
+    report["viz_ready"] = report["analysis_ready"] and not report["viz"]
     return report

@@ -208,6 +208,46 @@ def test_baseline_then_analysis_end_to_end(client, admin_db):
     assert st["baseline"]["name"] == "test" and st["seen"]["since_baseline"] == 500 and st["current_job"] is None
 
 
+def test_projection_end_to_end(client, admin_db):
+    headers = _headers(client, cfg.ADMIN_USERNAME, cfg.ADMIN_PASSWORD)
+    viewer = _headers(client, USER, PWD)
+    assert client.get("/viz/status").json()["ready"] is True and client.get("/viz/status").json()["projection"] is None
+    assert client.get("/viz/points").status_code == 404 and client.get("/viz/clusters").status_code == 404
+    assert client.post("/viz/projection").status_code == 401
+    assert client.post("/viz/projection", headers=viewer).status_code == 403
+
+    r = client.post("/viz/projection", headers=headers)
+    assert r.status_code == 202 and r.json()["kind"] == "projection"
+    job = _wait(client, headers, r.json()["id"], timeout=300)
+    assert job["status"] == "completed", job
+
+    st = client.get("/viz/status").json()["projection"]
+    assert st["n_points"] >= 3000 and st["n_components"] == 2 and st["n_clusters"] > 1
+    pts = client.get("/viz/points")
+    assert pts.status_code == 200 and pts.headers["content-encoding"] == "gzip"
+    d = pts.json()
+    n = d["n"]
+    assert n == st["n_points"] and all(len(d[k]) == n for k in ("ids", "x", "y", "cluster", "stars", "lang", "year"))
+    assert len(set(d["ids"])) == n and "z" not in d
+    assert client.get("/viz/points", headers={"If-None-Match": pts.headers["etag"]}).status_code == 304
+    names = client.get("/viz/names").json()["names"]
+    assert len(names) == n and all(isinstance(x, str) and x for x in names[:50])
+    c = client.get("/viz/clusters").json()
+    assert c["dims"] == 2 and c["n_points"] == n and sum(k["n"] for k in c["clusters"]) == n
+    assert all({"cluster", "x", "y", "label", "n"} <= set(k) for k in c["clusters"])
+    assert "other" in c["languages"] and max(d["lang"]) < len(c["languages"])
+
+    for _ in range(cfg.PROJECTION_KEEP + 1):                                  # on ne garde que les dernières projections
+        job = _wait(client, headers, client.post("/viz/projection", headers=headers).json()["id"], timeout=300)
+        assert job["status"] == "completed", job
+    with admin_db.cursor() as cur:
+        cur.execute("SELECT count(*) FROM analyzer.projections")
+        assert cur.fetchone()[0] == cfg.PROJECTION_KEEP
+        cur.execute("SELECT count(*) FROM analyzer.projection_points p WHERE NOT EXISTS "
+                    "(SELECT 1 FROM analyzer.projections j WHERE j.id = p.projection_id)")
+        assert cur.fetchone()[0] == 0                                         # pas de points orphelins
+
+
 def test_embeddings_present_at_baseline_are_never_counted_as_new(admin_db):
     with admin_db.cursor() as cur:
         cur.execute("SELECT count(*) FROM analyzer.seen WHERE initial")
@@ -332,3 +372,32 @@ def test_registration_tokens_set_the_role(admin_db, monkeypatch):
         assert reg("viewer_deux", "TokView2").json()["role"] == "viewer"
         assert reg("admin_un", "TokAdmin").json()["role"] == "admin"
         assert reg("admin_deux", "TokAdmin").json()["role"] == "admin"      # plusieurs admins possibles
+
+
+def test_projection_refused_without_baseline(admin_db):
+    """Sans baseline active, la projection est refusée proprement (pas de PCA ni de clusters) et ne laisse rien en base."""
+    dbsetup.reset(admin_db, n_base=400)
+    import jobs
+    job = jobs.start_projection(wait=True)
+    assert job["status"] == "refused" and "baseline" in job["message"]
+    with admin_db.cursor() as cur:
+        cur.execute("SELECT count(*) FROM analyzer.projections")
+        assert cur.fetchone()[0] == 0
+
+
+def test_visualization_tables_are_optional_for_the_rest_of_the_service(admin_db):
+    """Analyzer déployé AVANT la mise à jour de GitRepoSetup (05_schema_analyzer_viz.sql absent) : la dérive et les comptes
+    fonctionnent comme avant ; seule la visualisation signale ce qui manque."""
+    auth._secret = None
+    dbsetup.reset(admin_db, n_base=0, with_viz=False)
+    with TestClient(app) as c:
+        assert c.get("/health").json()["analysis_ready"] is True
+        st = c.get("/status").json()["database"]
+        assert st["analysis_ready"] is True and st["auth_ready"] is True
+        v = c.get("/viz/status").json()
+        assert v["ready"] is False and any("analyzer.projections" in p for p in v["problems"])
+        assert c.get("/viz/points").status_code == 503
+        admin = _headers(c, cfg.ADMIN_USERNAME, cfg.ADMIN_PASSWORD)
+        r = c.post("/viz/projection", headers=admin)
+        assert r.status_code == 409 and "05_schema_analyzer_viz.sql" in r.json()["detail"]["message"]
+        assert c.get("/drift/latest").status_code == 404                    # la dérive, elle, répond normalement

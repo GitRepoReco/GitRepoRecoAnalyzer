@@ -36,13 +36,14 @@ def _setup_env() -> dict:
     return env
 
 
-def run_gitreposetup(with_analyzer: bool = True) -> subprocess.CompletedProcess:
+def run_gitreposetup(with_analyzer: bool = True, with_viz: bool = True) -> subprocess.CompletedProcess:
     """Exécute init_db.py (celui de GitRepoSetup) dans un dossier temporaire contenant nos deux fichiers."""
     with tempfile.TemporaryDirectory() as tmp:
         app = Path(tmp) / "app"
         shutil.copytree(VENDOR_APP, app)
         if with_analyzer:
-            shutil.copy(ROOT / "setup" / "init-scripts" / "04_schema_analyzer.sql", app / "init-scripts")
+            for name in ("04_schema_analyzer.sql", "05_schema_analyzer_viz.sql")[:2 if with_viz else 1]:
+                shutil.copy(ROOT / "setup" / "init-scripts" / name, app / "init-scripts")
             shutil.copy(ROOT / "setup" / "init-users" / "40_analyzer_user.py", app / "init-users")
         result = subprocess.run([sys.executable, "-I", str(app / "init_db.py")], env=_setup_env(),
                                 capture_output=True, text=True, timeout=120)
@@ -51,12 +52,12 @@ def run_gitreposetup(with_analyzer: bool = True) -> subprocess.CompletedProcess:
     return result
 
 
-def reset(admin, n_base: int = 0, with_analyzer: bool = True) -> None:
+def reset(admin, n_base: int = 0, with_analyzer: bool = True, with_viz: bool = True) -> None:
     with admin.cursor() as cur:
         for schema in SCHEMAS:
             cur.execute(sql.SQL("DROP SCHEMA IF EXISTS {} CASCADE").format(sql.Identifier(schema)))
     admin.commit()
-    run_gitreposetup(with_analyzer)
+    run_gitreposetup(with_analyzer, with_viz)
     if not with_analyzer:
         # Un compte existe mais n'a aucun droit sur la base (GitRepoSetup pas encore mis à jour)
         role = os.environ["POSTGRES_USER"]

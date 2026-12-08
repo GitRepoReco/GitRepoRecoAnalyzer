@@ -75,6 +75,15 @@ COVERAGE_ALERT: float = _float("COVERAGE_ALERT", 0.90)
 RECO_OVERLAP_WARN: float = _float("RECO_OVERLAP_WARN", 0.70)
 RECO_OVERLAP_ALERT: float = _float("RECO_OVERLAP_ALERT", 0.50)
 
+# --- Visualisation (projection UMAP des embeddings) ---
+PROJECTION_DIMS: int = _int("PROJECTION_DIMS", 2)                  # 2 (nuage) ou 3
+PROJECTION_NEIGHBORS: int = _int("PROJECTION_NEIGHBORS", 15)      # UMAP : taille du voisinage (plus grand = vue plus globale)
+PROJECTION_MIN_DIST: float = _float("PROJECTION_MIN_DIST", 0.1)   # UMAP : 0 = points très serrés, 1 = étalés
+PROJECTION_MAX_POINTS: int = _int("PROJECTION_MAX_POINTS", 400_000)   # garde-fou mémoire / durée (échantillon au-delà)
+PROJECTION_MIN_POINTS: int = _int("PROJECTION_MIN_POINTS", 200)
+PROJECTION_KEEP: int = _int("PROJECTION_KEEP", 2)                 # projections conservées en base
+PROJECTION_INTERVAL: int = _int("PROJECTION_INTERVAL", 0)         # secondes entre deux projections planifiées ; 0 = manuelles seulement
+
 # --- Exécution ---
 ANALYZE_INTERVAL: int = _int("ANALYZE_INTERVAL", 86400)       # secondes entre deux analyses planifiées ; 0 = désactivées
 SEEN_SYNC_INTERVAL: int = _int("SEEN_SYNC_INTERVAL", 3600)    # secondes entre deux relevés des nouveaux embeddings

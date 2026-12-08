@@ -320,3 +320,29 @@ tools/seed_synthetic.py           générateur de corpus synthétique (tests)
 ## Équipe
 
 Projet RepoReco — Master IA (M2), Université du Mans. Voir l'organisation [GitRepoReco](https://github.com/GitRepoReco).
+
+## Visualisation : projection UMAP des embeddings
+
+Un job (`POST /viz/projection`, administrateur) projette **tous** les embeddings en 2D (ou 3D, `PROJECTION_DIMS=3`) avec
+UMAP. Les vecteurs sont lus par lots de 2 000, réduits tout de suite dans la PCA 64 dimensions de la baseline active et
+affectés à leurs 64 clusters (étiquetés par leurs topics dominants), puis écartés : 150 000 repos tiennent dans ~40 Mo
+(garde-fou `PROJECTION_MAX_POINTS`, échantillon au-delà). Durée mesurée de l'UMAP sur 150 000 points × 64 dimensions : ~2 min
+sur 2 cœurs (JIT numba compris). Le résultat est écrit **une seule fois, dans une transaction**, dans
+`analyzer.projections` / `analyzer.projection_points` ; seules les `PROJECTION_KEEP` dernières projections sont conservées.
+
+| Route | Accès | Contenu |
+|---|---|---|
+| `GET /viz/status` | lecture | tables prêtes ? dernière projection, calcul en cours |
+| `GET /viz/clusters` | lecture | clusters : position, taille, étiquette, langages, exemples ; vocabulaire des langages ; bornes |
+| `GET /viz/points` | lecture | tous les points en colonnes (`ids, x, y, cluster, stars, lang, year`), gzip + ETag |
+| `GET /viz/names` | lecture | noms complets `owner/repo`, alignés sur `/viz/points` (pour la recherche) |
+| `POST /viz/projection` | admin | lance le calcul (202 + job) |
+
+Prérequis base : **`setup/init-scripts/05_schema_analyzer_viz.sql`** dans GitRepoSetup (après `04_schema_analyzer.sql`).
+Aucun nouveau rôle : le rôle analyzer a déjà les droits DML sur le schéma `analyzer`. Ces tables sont volontairement hors
+du contrôle `analysis_ready` : si le fichier n'est pas encore appliqué, la dérive et les comptes fonctionnent comme avant
+et seule `/viz/*` le signale (`GET /viz/status`, `problems`).
+
+Variables facultatives : `PROJECTION_DIMS` (2), `PROJECTION_NEIGHBORS` (15), `PROJECTION_MIN_DIST` (0,1),
+`PROJECTION_MAX_POINTS` (400 000), `PROJECTION_KEEP` (2), `PROJECTION_INTERVAL` (0 = calcul manuel uniquement ; sinon
+secondes entre deux projections planifiées).

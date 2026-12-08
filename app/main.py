@@ -6,7 +6,9 @@ la déclencher à la main, et des comptes en base.
 
 Lancer : uvicorn main:app --host 0.0.0.0 --port 8000   (UN SEUL worker : le verrou d'analyse est en mémoire)
 """
+import gzip
 import hmac
+import json
 import logging
 import sys
 import threading
@@ -15,7 +17,7 @@ from datetime import datetime, timezone
 from typing import Any
 
 import psycopg2
-from fastapi import Depends, FastAPI, HTTPException, Query, Request
+from fastapi import Depends, FastAPI, HTTPException, Query, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel, Field
@@ -24,7 +26,7 @@ import auth
 import config as cfg
 import jobs
 import scheduler
-from database import read_api, results
+from database import read_api, results, viz
 from database.connection import get_connection
 from database.schema import check_database
 
@@ -111,7 +113,7 @@ def _with_conn(fn):
         raise HTTPException(status_code=exc.status, detail=exc.message) from None
     except psycopg2.errors.UndefinedTable:
         conn.rollback()
-        raise HTTPException(status_code=503, detail="Base non initialisée : exécuter sql/init_analyzer.sql (voir GET /status).")
+        raise HTTPException(status_code=503, detail="Base non initialisée : appliquer les scripts GitRepoSetup du dossier setup/ (voir GET /status).")
     except psycopg2.errors.InsufficientPrivilege:
         conn.rollback()
         raise HTTPException(status_code=503, detail="Droits PostgreSQL insuffisants pour l'analyseur (voir GET /status).")
@@ -328,6 +330,123 @@ def trigger_baseline(body: BaselineRequest | None = None, admin: dict = Depends(
     logger.info("Nouvelle baseline demandée par %s.", admin["username"])
     return _start(jobs.start_baseline, name=body.name if body else None, force=bool(body and body.force),
                   trigger="manual")
+
+
+# --- visualisation : projection UMAP des embeddings -------------------------------------------------------------------
+
+_viz_lock = threading.Lock()
+_viz_cache: dict[str, Any] = {}
+
+
+def _gz(obj: Any) -> bytes:
+    return gzip.compress(json.dumps(obj, separators=(",", ":")).encode(), 6)
+
+
+def _viz_current(conn) -> dict | None:
+    """Dernière projection, avec ses réponses déjà sérialisées et compressées (150 000 points : on ne les reconstruit pas à chaque requête)."""
+    proj = viz.latest_projection(conn)
+    if proj is None:
+        return None
+    with _viz_lock:
+        if _viz_cache.get("id") == proj["id"]:
+            return _viz_cache
+        rows = viz.fetch_points(conn, proj["id"])
+        langs = proj["meta"].get("languages", ["other"])
+        lidx = {name: i for i, name in enumerate(langs)}
+        other = lidx.get("other", len(langs) - 1)
+        points: dict[str, Any] = {
+            "projection_id": proj["id"], "n": len(rows), "dims": proj["n_components"],
+            "ids": [r[0] for r in rows], "x": [round(r[2], 3) for r in rows], "y": [round(r[3], 3) for r in rows],
+            "cluster": [r[5] if r[5] is not None else -1 for r in rows], "stars": [r[6] or 0 for r in rows],
+            "lang": [lidx.get(r[7], other) for r in rows], "year": [r[8] or 0 for r in rows],
+        }
+        if proj["n_components"] == 3:
+            points["z"] = [round(r[4] or 0.0, 3) for r in rows]
+        _viz_cache.clear()
+        _viz_cache.update(id=proj["id"], proj=proj, points=_gz(points),
+                          names=_gz({"projection_id": proj["id"], "names": [r[1] for r in rows]}))
+        return _viz_cache
+
+
+def _viz_response(request: Request, data: bytes, projection_id: int, kind: str) -> Response:
+    etag = f'"{kind}-{projection_id}"'
+    headers = {"ETag": etag, "Vary": "Accept-Encoding",
+               "Cache-Control": ("public" if cfg.PUBLIC_READ else "private") + ", max-age=300"}
+    if request.headers.get("if-none-match") == etag:
+        return Response(status_code=304, headers=headers)
+    if "gzip" in request.headers.get("accept-encoding", ""):
+        return Response(data, media_type="application/json", headers={**headers, "Content-Encoding": "gzip"})
+    return Response(gzip.decompress(data), media_type="application/json", headers=headers)
+
+
+def _viz_or_404(conn) -> dict:
+    cur = _viz_current(conn)
+    if cur is None:
+        raise HTTPException(status_code=404, detail="Aucune projection calculée : lancer POST /viz/projection.")
+    return cur
+
+
+@app.get("/viz/status")
+def viz_status(_: Any = Depends(read_access)) -> dict[str, Any]:
+    """Disponibilité de la visualisation : tables prêtes, dernière projection, calcul en cours."""
+    def build(conn):
+        report = check_database(conn)
+        out: dict[str, Any] = {"ready": report["viz_ready"], "problems": report["viz"], "projection": None,
+                               "current_job": jobs.current()}
+        if report["viz_ready"]:
+            proj = viz.latest_projection(conn)
+            if proj:
+                meta = proj.pop("meta")
+                proj.update(n_clusters=len(meta.get("clusters", [])), duration_s=meta.get("duration_s"),
+                            sampled=meta.get("sampled", False))
+                out["projection"] = read_api.clean(proj)
+        return out
+    return _with_conn(build)
+
+
+@app.get("/viz/clusters")
+def viz_clusters(_: Any = Depends(read_access)) -> dict[str, Any]:
+    """Clusters de la dernière projection : position, taille, étiquette (topics dominants), langages, exemples."""
+    def build(conn):
+        cur = _viz_or_404(conn)
+        proj = cur["proj"]
+        return {"projection_id": proj["id"], "created_at": proj["created_at"], "dims": proj["n_components"],
+                "n_points": proj["n_points"], "params": proj["params"], **proj["meta"]}
+    return _with_conn(build)
+
+
+@app.get("/viz/points")
+def viz_points(request: Request, _: Any = Depends(read_access)) -> Response:
+    """Tous les points de la dernière projection, en colonnes (ids, x, y, cluster, stars, lang, year), compressés."""
+    def build(conn):
+        cur = _viz_or_404(conn)
+        return _viz_response(request, cur["points"], cur["id"], "points")
+    return _with_conn(build)
+
+
+@app.get("/viz/names")
+def viz_names(request: Request, _: Any = Depends(read_access)) -> Response:
+    """Noms complets (owner/repo), alignés sur /viz/points : chargés à la demande pour la recherche."""
+    def build(conn):
+        cur = _viz_or_404(conn)
+        return _viz_response(request, cur["names"], cur["id"], "names")
+    return _with_conn(build)
+
+
+@app.post("/viz/projection", status_code=202)
+def trigger_projection(admin: dict = Depends(require_admin)) -> dict[str, Any]:
+    """Calcule une nouvelle projection UMAP en arrière-plan (plusieurs minutes ; suivre avec GET /jobs/{id})."""
+    logger.info("Projection demandée par %s.", admin["username"])
+    _ensure_auth()
+    report = _with_conn(check_database)
+    if not report["viz_ready"]:
+        raise HTTPException(status_code=409, detail={
+            "message": "Tables de visualisation absentes : appliquer 05_schema_analyzer_viz.sql (GitRepoSetup).",
+            "problems": report["schemas"] + report["reads"] + report["store"] + report["viz"]})
+    try:
+        return jobs.start_projection(trigger="manual")
+    except jobs.Busy as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from None
 
 
 @app.get("/jobs")

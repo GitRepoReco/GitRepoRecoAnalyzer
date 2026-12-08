@@ -181,6 +181,22 @@ def fetch_features(conn: DBConn, ids: list[str]) -> dict[str, np.ndarray]:
     return feats
 
 
+def fetch_viz_attrs(conn: DBConn, ids: list[str]) -> dict[str, tuple]:
+    """Attributs légers pour l'affichage (nom, stars, langage, année), SANS joindre les READMEs : (full_name, stars, language, year)."""
+    out: dict[str, tuple] = {}
+    with conn.cursor() as cur:
+        for i in range(0, len(ids), BATCH):
+            cur.execute(
+                "SELECT r.id, r.full_name, r.stars, r.language, EXTRACT(YEAR FROM r.created_at)::int "
+                "FROM github.repositories r WHERE r.id = ANY(%s)",
+                (ids[i:i + BATCH],),
+            )
+            for row in cur.fetchall():
+                out[row[0]] = (row[1], row[2], row[3], row[4])
+    conn.commit()
+    return out
+
+
 def knn(conn: DBConn, vector: np.ndarray, k: int, exclude_id: str) -> list[tuple[str, float]]:
     """k plus proches voisins (similarité cosinus) d'un vecteur, hors le repo lui-même."""
     with conn.cursor() as cur:

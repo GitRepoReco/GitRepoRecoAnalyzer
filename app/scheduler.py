@@ -15,6 +15,7 @@ from database.schema import check_database
 logger = logging.getLogger(__name__)
 TICK_SECONDS = 60
 _last_sync = 0.0
+_last_projection = time.time()          # la première projection planifiée a lieu un intervalle après le démarrage
 _retry_after = 0.0                     # après un échec : pas de nouvelle tentative avant (évite de marteler la base)
 RETRY_DELAY = 3600
 _last_problem = ""
@@ -28,7 +29,7 @@ def _log_problem(message: str) -> None:
 
 
 def tick() -> None:
-    global _last_sync, _last_problem, _retry_after
+    global _last_sync, _last_problem, _retry_after, _last_projection
     conn = get_connection("job")
     try:
         report = check_database(conn)
@@ -67,6 +68,15 @@ def tick() -> None:
                 _retry_after = now + RETRY_DELAY
                 logger.warning("Analyse planifiée non aboutie (%s) : nouvelle tentative dans %d s.",
                                job["status"], RETRY_DELAY)
+        except jobs.Busy:
+            pass
+    if cfg.PROJECTION_INTERVAL > 0 and now >= _retry_after and now - _last_projection >= cfg.PROJECTION_INTERVAL:
+        _last_projection = now                      # même en cas d'échec : pas de nouvelle tentative avant l'intervalle suivant
+        try:
+            logger.info("Projection planifiée.")
+            job = jobs.start_projection(trigger="scheduled", wait=True)
+            if job["status"] != "completed":
+                logger.warning("Projection planifiée non aboutie (%s : %s).", job["status"], job.get("message") or job.get("error"))
         except jobs.Busy:
             pass
     if now - _last_sync >= cfg.SEEN_SYNC_INTERVAL:

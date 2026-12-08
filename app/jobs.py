@@ -12,6 +12,7 @@ from database import queries, results
 from database.connection import get_connection
 from services.analyzer_service import run_analysis
 from services.baseline_service import InsufficientData, build_baseline
+from services.projection_service import build_projection
 
 logger = logging.getLogger(__name__)
 
@@ -121,12 +122,25 @@ def _baseline(conn, job: dict) -> None:
     job["message"] = f"Baseline #{b.id} « {b.name} » activée."
 
 
+def _projection(conn, job: dict) -> None:
+    loaded = results.load_active_baseline(conn)
+    if loaded is None:
+        raise NotReady("Aucune baseline active : la projection utilise sa PCA et ses clusters (POST /baseline d'abord).")
+    baseline, info = loaded
+    pid = build_projection(conn, baseline, info["id"], progress=lambda msg: job.update(message=msg))
+    job["message"] = f"Projection #{pid} enregistrée."
+
+
 def start_analysis(trigger: str = "manual", wait: bool = False) -> dict:
     return _start("analysis", trigger, {}, _analysis, wait)
 
 
 def start_baseline(name: str | None = None, trigger: str = "manual", wait: bool = False, force: bool = False) -> dict:
     return _start("baseline", trigger, {"name": name, "force": force}, _baseline, wait)
+
+
+def start_projection(trigger: str = "manual", wait: bool = False) -> dict:
+    return _start("projection", trigger, {}, _projection, wait)
 
 
 def start_seen_sync(wait: bool = True) -> None:
