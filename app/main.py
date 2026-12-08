@@ -26,7 +26,7 @@ import auth
 import config as cfg
 import jobs
 import scheduler
-from database import read_api, results, viz
+from database import profiles, read_api, results, viz
 from database.connection import get_connection
 from database.schema import check_database
 
@@ -244,9 +244,9 @@ def status(_: Any = Depends(read_access)) -> dict[str, Any]:
         out: dict[str, Any] = {
             "version": cfg.APP_VERSION,
             "database": {"user": report["current_user"], "analysis_ready": report["analysis_ready"],
-                         "auth_ready": report["auth_ready"],
+                         "auth_ready": report["auth_ready"], "profiles_ready": report["profiles_ready"],
                          "problems": {"schemas": report["schemas"], "reads": report["reads"],
-                                      "store": report["store"], "auth": report["auth"]}},
+                                      "store": report["store"], "auth": report["auth"], "profiles": report["profiles"]}},
             "config": {"window_axis": cfg.WINDOW_AXIS, "window_days": cfg.WINDOW_DAYS,
                        "model_name": cfg.MODEL_NAME, "embeddings_table": cfg.EMBEDDINGS_TABLE,
                        "analyze_interval_s": cfg.ANALYZE_INTERVAL, "auto_baseline": cfg.AUTO_BASELINE,
@@ -447,6 +447,52 @@ def trigger_projection(admin: dict = Depends(require_admin)) -> dict[str, Any]:
         return jobs.start_projection(trigger="manual")
     except jobs.Busy as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from None
+
+
+# --- profils GitHub (saisie réservée aux administrateurs) ---------------------------------------------------------
+
+class ProfileRequest(BaseModel):
+    login: str = Field(min_length=1, max_length=200, description="GitHub username, @username or profile link")
+
+
+def _profile_login(text: str) -> str:
+    try:
+        return profiles.parse_login(text)
+    except profiles.InvalidLogin as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from None
+
+
+@app.post("/profiles", status_code=202)
+def request_profile(body: ProfileRequest, admin: dict = Depends(require_admin)) -> dict[str, Any]:
+    """Demande la synchronisation d'un profil GitHub : le collecteur récupère ses repos (étoilés, possédés, suivis), puis
+    l'encodeur les vectorise. Suivre avec GET /profiles/{login}. Une demande déjà en attente ou en cours est renvoyée telle quelle."""
+    login = _profile_login(body.login)
+    _ensure_auth()
+    report = _with_conn(check_database)
+    if not report["profiles_ready"]:
+        raise HTTPException(status_code=409, detail={
+            "message": "Profile tables missing or not accessible: apply 05_schema_profiles.sql and the role scripts (GitRepoSetup).",
+            "problems": report["profiles"]})
+    request, created = _with_conn(lambda c: profiles.create_request(c, login, admin["username"]))
+    logger.info("Profil « %s » demandé par %s (%s).", login, admin["username"], "créé" if created else "déjà en cours")
+    return {"login": login, "created": created, "request": request}
+
+
+@app.get("/profiles")
+def list_profiles(limit: int = Query(default=100, ge=1, le=500), _: Any = Depends(read_access)) -> dict[str, Any]:
+    """Profils déjà synchronisés et demandes en attente ou en cours."""
+    rows, active = _with_conn(lambda c: profiles.list_profiles(c, limit))
+    return {"count": len(rows), "items": rows, "active_requests": active}
+
+
+@app.get("/profiles/{login}")
+def get_profile(login: str, _: Any = Depends(read_access)) -> dict[str, Any]:
+    """État d'un profil : données synchronisées (nombre de repos par type de lien) et dernière demande."""
+    key = _profile_login(login)
+    found = _with_conn(lambda c: profiles.get_profile(c, key))
+    if found is None:
+        raise HTTPException(status_code=404, detail="Unknown profile: not synchronized and no request yet.")
+    return found
 
 
 @app.get("/jobs")

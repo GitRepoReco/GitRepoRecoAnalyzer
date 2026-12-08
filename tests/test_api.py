@@ -70,6 +70,26 @@ def test_token_roundtrip_and_expiry(monkeypatch):
         auth.decode_token(expired)
 
 
+# --- profils GitHub : lecture du login saisi (sans base) -----------------------------------------------------------
+
+@pytest.mark.parametrize("text, expected", [
+    ("Pixis-py", "pixis-py"), ("  @Meo-Pill ", "meo-pill"), ("github.com/Ge0mega", "ge0mega"),
+    ("https://github.com/Pixis-py", "pixis-py"), ("https://github.com/Pixis-py/", "pixis-py"),
+    ("http://www.github.com/Pixis-py?tab=repositories", "pixis-py"), ("https://github.com/Pixis-py/some-repo", "pixis-py"),
+    ("a", "a"), ("octo_cat", "octo_cat"),
+])
+def test_parse_login_accepts_names_and_links(text, expected):
+    from database import profiles
+    assert profiles.parse_login(text) == expected
+
+
+@pytest.mark.parametrize("text", ["", "   ", "-bad", "not a login!", "https://gitlab.com/someone", "a/b", "x" * 40, "@", "https://github.com/"])
+def test_parse_login_rejects_the_rest(text):
+    from database import profiles
+    with pytest.raises(profiles.InvalidLogin):
+        profiles.parse_login(text)
+
+
 # --- base non initialisée : le service doit tenir et expliquer -----------------------------------------------------
 
 def test_service_survives_database_without_analyzer_setup(admin_db):
@@ -248,6 +268,55 @@ def test_projection_end_to_end(client, admin_db):
         assert cur.fetchone()[0] == 0                                         # pas de points orphelins
 
 
+def test_profile_request_flow(client, admin_db):
+    admin = _headers(client, cfg.ADMIN_USERNAME, cfg.ADMIN_PASSWORD)
+    viewer = _headers(client, USER, PWD)
+    assert client.get("/status").json()["database"]["profiles_ready"] is True
+    assert client.post("/profiles", json={"login": "Pixis-py"}).status_code == 401           # il faut un compte
+    assert client.post("/profiles", json={"login": "Pixis-py"}, headers=viewer).status_code == 403   # ... administrateur
+    assert client.post("/profiles", json={"login": "not a login!"}, headers=admin).status_code == 422
+    assert client.post("/profiles", json={"login": "https://gitlab.com/x"}, headers=admin).status_code == 422
+    assert client.get("/profiles/pixis-py").status_code == 404                              # rien pour l'instant
+    assert client.get("/profiles/bad%20login").status_code == 422
+
+    r = client.post("/profiles", json={"login": "https://github.com/Pixis-Py/?tab=stars"}, headers=admin)
+    assert r.status_code == 202
+    body = r.json()
+    assert body["login"] == "pixis-py" and body["created"] is True
+    req = body["request"]
+    assert req["status"] == "pending" and req["max_repos"] == cfg.PROFILE_MAX_REPOS and req["requested_by"] == cfg.ADMIN_USERNAME
+    again = client.post("/profiles", json={"login": "@PIXIS-PY"}, headers=admin).json()      # pas de doublon
+    assert again["created"] is False and again["request"]["id"] == req["id"]
+
+    st = client.get("/profiles/pixis-py").json()                                            # lecture publique (PUBLIC_READ)
+    assert st["profile"] is None and st["repos"] is None and st["request"]["status"] == "pending"
+    assert [x["login"] for x in client.get("/profiles").json()["active_requests"]] == ["pixis-py"]
+
+    # Ce que fait le collecteur : prend la demande, écrit les repos et le lien, la termine
+    with admin_db.cursor() as cur:
+        cur.execute("SELECT id FROM github.repositories ORDER BY id LIMIT 5")
+        ids = [row[0] for row in cur.fetchall()]
+        cur.execute("UPDATE profiles.requests SET status = 'done', n_repos = 5, finished_at = now() WHERE id = %s", (req["id"],))
+        cur.execute("INSERT INTO profiles.profiles (login, display_name, request_id) VALUES ('pixis-py', 'Maelig', %s)", (req["id"],))
+        for i, rid in enumerate(ids):
+            cur.execute("INSERT INTO profiles.profile_repos (login, repository_id, relation) VALUES ('pixis-py', %s, %s)",
+                        (rid, "starred" if i < 3 else "owned"))
+    admin_db.commit()
+    done = client.get("/profiles/Pixis-Py").json()
+    assert done["request"]["status"] == "done" and done["profile"]["display_name"] == "Maelig"
+    assert done["repos"] == {"starred": 3, "owned": 2, "watching": 0, "total": 5}
+    listing = client.get("/profiles").json()
+    assert listing["items"][0]["login"] == "pixis-py" and listing["items"][0]["n_repos"] == 5 and listing["active_requests"] == []
+
+    # Re-synchronisation possible une fois la précédente terminée : nouvelle demande
+    r2 = client.post("/profiles", json={"login": "pixis-py"}, headers=admin).json()
+    assert r2["created"] is True and r2["request"]["id"] > req["id"]
+    assert client.get("/profiles/pixis-py").json()["request"]["id"] == r2["request"]["id"]
+    with admin_db.cursor() as cur:                                                          # contraintes du schéma
+        cur.execute("UPDATE profiles.requests SET status = 'failed', message = 'x' WHERE id = %s", (r2["request"]["id"],))
+    admin_db.commit()
+
+
 def test_embeddings_present_at_baseline_are_never_counted_as_new(admin_db):
     with admin_db.cursor() as cur:
         cur.execute("SELECT count(*) FROM analyzer.seen WHERE initial")
@@ -292,6 +361,12 @@ def test_least_privilege_of_the_analyzer_role(client):
     assert denied("CREATE TABLE public.intrus (id int)")
     assert denied("ALTER TABLE analyzer.runs ADD COLUMN x int")
     assert denied("DROP TABLE analyzer.runs")
+    # profiles : droits de GitRepoSetup donnés sur tout le schéma (SELECT, INSERT, UPDATE), jamais de suppression ni de DDL
+    assert denied("DELETE FROM profiles.requests")
+    assert denied("DELETE FROM profiles.profile_repos")
+    assert denied("CREATE TABLE profiles.intrus (id int)")
+    assert not denied("INSERT INTO profiles.requests (login) VALUES ('privilege-check')")      # annulé par le rollback
+    assert not denied("SELECT count(*) FROM profiles.profile_repos")
     assert not denied("SELECT count(*) FROM github.repositories")
     assert not denied("SELECT count(*) FROM embedding.repo_embeddings")
     assert not denied("SELECT count(*) FROM analyzer.runs")
@@ -401,3 +476,21 @@ def test_visualization_tables_are_optional_for_the_rest_of_the_service(admin_db)
         r = c.post("/viz/projection", headers=admin)
         assert r.status_code == 409 and "05_schema_analyzer_viz.sql" in r.json()["detail"]["message"]
         assert c.get("/drift/latest").status_code == 404                    # la dérive, elle, répond normalement
+
+
+def test_profile_tables_are_optional_for_the_rest_of_the_service(admin_db):
+    """Analyzer déployé AVANT la mise à jour de GitRepoSetup (05_schema_profiles.sql absent) : dérive, comptes et
+    visualisation fonctionnent comme avant ; seuls les profils signalent ce qui manque."""
+    auth._secret = None
+    dbsetup.reset(admin_db, n_base=0, with_profiles=False)
+    with TestClient(app) as c:
+        assert c.get("/health").json()["analysis_ready"] is True
+        st = c.get("/status").json()["database"]
+        assert st["analysis_ready"] is True and st["auth_ready"] is True and st["profiles_ready"] is False
+        assert any("profiles" in p for p in st["problems"]["profiles"])
+        assert c.get("/viz/status").json()["ready"] is True
+        admin = _headers(c, cfg.ADMIN_USERNAME, cfg.ADMIN_PASSWORD)
+        r = c.post("/profiles", json={"login": "pixis-py"}, headers=admin)
+        assert r.status_code == 409 and "05_schema_profiles.sql" in r.json()["detail"]["message"]
+        assert c.get("/profiles/pixis-py").status_code == 503                       # table absente : message clair, pas de plantage
+        assert c.get("/drift/latest").status_code == 404

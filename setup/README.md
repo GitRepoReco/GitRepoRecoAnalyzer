@@ -1,5 +1,8 @@
 # À ajouter à GitRepoSetup
 
+> Mise à jour (profils GitHub) : `init-scripts/05_schema_profiles.sql` (nom utilisé en production) et `init-users/40_analyzer_user.py`
+> sont à jour ici ; les droits sur `profiles` sont aussi ajoutés dans `10_collector_user.py` (DML) et `20_reader_user.py` (lecture).
+
 Deux fichiers, à copier tels quels :
 
 | Fichier | Destination dans GitRepoSetup |

@@ -115,6 +115,7 @@ AUTH_SECRET: str = os.getenv("AUTH_SECRET", "").strip()
 TOKEN_TTL_SECONDS: int = _int("TOKEN_TTL_SECONDS", 12 * 3600)
 ALLOW_REGISTRATION: bool = _bool("ALLOW_REGISTRATION", True)
 # Lecture (GET /drift/...) ouverte comme les routes /monitoring de l'API principale ; 0 = jeton requis
+PROFILE_MAX_REPOS: int = max(1, min(_int("PROFILE_MAX_REPOS", 50), 100))   # repos récupérés par profil GitHub (plafond du schéma : 100)
 PUBLIC_READ: bool = _bool("PUBLIC_READ", True)
 # Compte administrateur FACULTATIF, créé / resynchronisé au démarrage. S'il n'est pas défini, le PREMIER compte créé via
 # /auth/register devient administrateur (seul rôle autorisé à déclencher analyse et baseline) : s'inscrire dès le déploiement.

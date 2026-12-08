@@ -346,3 +346,23 @@ et seule `/viz/*` le signale (`GET /viz/status`, `problems`).
 Variables facultatives : `PROJECTION_DIMS` (2), `PROJECTION_NEIGHBORS` (15), `PROJECTION_MIN_DIST` (0,1),
 `PROJECTION_MAX_POINTS` (400 000), `PROJECTION_KEEP` (2), `PROJECTION_INTERVAL` (0 = calcul manuel uniquement ; sinon
 secondes entre deux projections planifiées).
+
+## Profils GitHub
+
+Un administrateur peut demander la synchronisation d'un profil GitHub (nom, `@nom` ou lien `https://github.com/nom`) :
+
+| Route | Droit | Rôle |
+|---|---|---|
+| `POST /profiles` `{"login": "..."}` | administrateur | enregistre la demande (202). Une demande déjà en attente ou en cours pour ce login est renvoyée telle quelle (`created: false`). |
+| `GET /profiles` | lecture | profils synchronisés (nombre de repos, dernière demande) et demandes en cours |
+| `GET /profiles/{login}` | lecture | profil, nombre de repos par lien (`starred`, `owned`, `watching`) et dernière demande ; 404 si inconnu |
+
+L'analyseur ne fait **que** créer la demande et en lire l'état dans le schéma `profiles` (GitRepoSetup : `05_schema_profiles.sql`) :
+le collecteur la traite (récupère les repos du compte, les écrit dans `github.repositories` / `github.readmes` et remplit
+`profiles.profile_repos`), puis l'encodeur les vectorise. Statuts d'une demande : `pending` → `running` → `done` ou `failed`.
+Comme pour la visualisation, ces tables ne conditionnent ni la dérive ni les comptes : si elles manquent, `POST /profiles` répond 409
+en le disant et `GET /status` indique `profiles_ready: false`. Variable facultative : `PROFILE_MAX_REPOS` (50, plafond 100) = repos
+récupérés par profil, recopié dans chaque demande.
+
+Droits du rôle `github_analyzer` sur `profiles` : `SELECT`, `INSERT`, `UPDATE` sur tout le schéma (fonction `grant_schema_read_insert`
+de GitRepoSetup), jamais `DELETE` ni DDL.
