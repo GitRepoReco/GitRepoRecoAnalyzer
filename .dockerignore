@@ -1,0 +1,12 @@
+.env
+.env.example
+__pycache__/
+*.pyc
+*.pyo
+.vscode/
+.git/
+.gitignore
+.pytest_cache/
+tests/
+tools/
+sql/

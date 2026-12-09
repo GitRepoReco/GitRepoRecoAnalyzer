@@ -99,6 +99,10 @@ def sync_seen(conn: DBConn, initial: bool) -> int:
     """Enregistre dans analyzer.seen les repos encodés qu'on n'avait jamais vus (date = maintenant).
 
     `initial=True` (création d'une baseline) : ils font partie de l'état de référence, jamais comptés comme "nouveaux".
+    Cela vaut AUSSI pour les repos déjà enregistrés comme nouveaux sous une baseline précédente : la nouvelle baseline
+    est une photographie de tout ce qui est encodé à cet instant, donc plus rien n'est "nouveau" tant que rien n'arrive.
+    (Sinon, les arrivées des jours précédents resteraient dans la fenêtre face à une référence qui ne leur ressemble pas,
+    et la première analyse suivant une baseline signalerait une dérive qui n'en est pas une.)
     Une seule écriture sur nos propres tables ; la table d'embeddings n'est que lue.
     Renvoie le nombre de repos ajoutés."""
     with conn.cursor() as cur:
@@ -114,6 +118,8 @@ def sync_seen(conn: DBConn, initial: bool) -> int:
             (initial, MODEL_NAME),
         )
         added = cur.rowcount
+        if initial:
+            cur.execute("UPDATE analyzer.seen SET initial = TRUE WHERE NOT initial")
     conn.commit()
     return int(added)
 

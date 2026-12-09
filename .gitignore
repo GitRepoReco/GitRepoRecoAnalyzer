@@ -1,25 +1,8 @@
-# MacOS 
-.DS_Store
-
-# Windows
-Thumbs.db
-
-# environment files
 .env
-.venv/
-
-# Python
 __pycache__/
-*.py[cod]
-
-# Jupyter Notebook
-.ipynb_checkpoints
-
-# VS Code
+*.pyc
+*.pyo
 .vscode/
-
-# PyCharm
+.pytest_cache/
+.DS_Store
 .idea/
-
-# Log files
-*.log

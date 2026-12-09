@@ -323,6 +323,26 @@ def test_embeddings_present_at_baseline_are_never_counted_as_new(admin_db):
         assert cur.fetchone()[0] == 3000                                      # tout l'état initial est marqué
 
 
+def test_new_baseline_resets_the_window(client, admin_db):
+    """Une nouvelle baseline repart de zéro : les repos arrivés sous la précédente ne sont plus "nouveaux"."""
+    headers = _headers(client, cfg.ADMIN_USERNAME, cfg.ADMIN_PASSWORD)
+    seed.generate(admin_db, 400, "wapi", "window", "none", 7, draw=2)         # arrivés après la baseline "test"
+    assert _wait(client, headers, client.post("/analyze", headers=headers).json()["id"])["status"] == "completed"
+    assert client.get("/status").json()["seen"]["since_baseline"] >= 400
+
+    job = _wait(client, headers, client.post("/baseline", json={"name": "second"}, headers=headers).json()["id"])
+    assert job["status"] == "completed", job
+    assert client.get("/status").json()["seen"]["since_baseline"] == 0       # plus rien de "nouveau"
+    with admin_db.cursor() as cur:
+        cur.execute("SELECT count(*) FROM analyzer.seen WHERE NOT initial")
+        assert cur.fetchone()[0] == 0
+
+    job = _wait(client, headers, client.post("/analyze", headers=headers).json()["id"])
+    latest = client.get("/drift/latest").json()
+    assert latest["baseline_name"] == "second" and (latest["n_window"] or 0) == 0   # fenêtre vide, pas de fausse dérive
+    assert latest["status"] == "skipped", latest["status"]
+
+
 def test_cors_preflight_and_headers(client):
     ok = client.options("/analyze", headers={"Origin": "https://reporeco.duckdns.org",
                                              "Access-Control-Request-Method": "POST",

@@ -119,7 +119,8 @@ Il faut savoir quand un repo est **réellement arrivé** dans le corpus. Les col
 
 L'analyseur tient donc son propre registre, `analyzer.seen` : à chaque relevé (toutes les heures), les repos
 encodés qu'il n'avait jamais vus reçoivent une date de première apparition. À la création d'une baseline, tout ce qui
-est déjà encodé est marqué `initial` et ne sera jamais compté comme nouveau. La fenêtre = repos apparus depuis moins de
+est déjà encodé est marqué `initial` et ne sera jamais compté comme nouveau, y compris les repos arrivés sous une baseline
+précédente (une nouvelle baseline repart donc d'une fenêtre vide). La fenêtre = repos apparus depuis moins de
 `WINDOW_DAYS` jours. Conséquence : la précision de la date est celle du relevé (1 h), et **aucune donnée n'est comptée
 avant la création de la baseline**.
 
