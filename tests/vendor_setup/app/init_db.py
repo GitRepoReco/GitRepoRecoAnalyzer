@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """
-GitRepoReco — Script d'initialisation de la base de données PostgreSQL.
-Attend que la base soit disponible, exécute les scripts SQL dans l'ordre,
-et applique les scripts Python de rôles utilisateurs.
+GitRepoReco — PostgreSQL database initialization script.
+Waits for the database to be available, runs the SQL scripts in order,
+and applies the Python user-role scripts.
 """
 
 import importlib.util
@@ -43,9 +43,9 @@ if str(USER_INIT_DIR) not in sys.path:
 
 
 def wait_for_postgres(max_attempts: int = 30, delay: float = 2.0) -> psycopg2.extensions.connection:
-    """Attend que PostgreSQL soit prêt à accepter les connexions."""
+    """Waits until PostgreSQL is ready to accept connections."""
     logger.info(
-        "Tentative de connexion à PostgreSQL (%s:%s, base='%s', utilisateur='%s')...",
+        "Attempting to connect to PostgreSQL (%s:%s, database='%s', user='%s')...",
         POSTGRES_HOST,
         POSTGRES_PORT,
         POSTGRES_DB,
@@ -61,11 +61,11 @@ def wait_for_postgres(max_attempts: int = 30, delay: float = 2.0) -> psycopg2.ex
                 password=POSTGRES_PASSWORD,
                 connect_timeout=5,
             )
-            logger.info("Connexion à PostgreSQL établie avec succès !")
+            logger.info("Connection to PostgreSQL established successfully!")
             return conn
         except psycopg2.OperationalError as exc:
             logger.warning(
-                "PostgreSQL non disponible (tentative %d/%d) : %s. Nouvelle tentative dans %.1fs...",
+                "PostgreSQL not available (attempt %d/%d): %s. Retrying in %.1fs...",
                 attempt,
                 max_attempts,
                 exc,
@@ -73,28 +73,28 @@ def wait_for_postgres(max_attempts: int = 30, delay: float = 2.0) -> psycopg2.ex
             )
             time.sleep(delay)
 
-    logger.error("Impossible de joindre PostgreSQL après %d tentatives. Arrêt.", max_attempts)
+    logger.error("Unable to reach PostgreSQL after %d attempts. Stopping.", max_attempts)
     sys.exit(1)
 
 
 def execute_sql_file(conn: psycopg2.extensions.connection, file_path: Path) -> None:
-    """Exécute un script SQL."""
-    logger.info("-> Exécution du script SQL : %s", file_path.name)
+    """Runs a SQL script."""
+    logger.info("-> Running SQL script: %s", file_path.name)
     with file_path.open("r", encoding="utf-8") as f:
         sql_content = f.read()
 
     with conn.cursor() as cur:
         cur.execute(sql_content)
 
-    logger.info("   [OK] %s appliqué avec succès.", file_path.name)
+    logger.info("   [OK] %s applied successfully.", file_path.name)
 
 
 def load_user_script_apply(file_path: Path) -> Callable[[psycopg2.extensions.connection], None]:
-    """Charge dynamiquement un script utilisateur et retourne sa fonction apply(conn)."""
+    """Dynamically loads a user script and returns its apply(conn) function."""
     module_name = f"init_user_{file_path.stem.replace('-', '_')}"
     spec = importlib.util.spec_from_file_location(module_name, file_path)
     if spec is None or spec.loader is None:
-        raise RuntimeError(f"Impossible de créer un module Python pour {file_path.name}.")
+        raise RuntimeError(f"Unable to create a Python module for {file_path.name}.")
 
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
@@ -102,31 +102,31 @@ def load_user_script_apply(file_path: Path) -> Callable[[psycopg2.extensions.con
     apply_fn = getattr(module, "apply", None)
     if apply_fn is None:
         raise AttributeError(
-            f"Le script utilisateur '{file_path.name}' doit exposer une fonction apply(conn)."
+            f"The user script '{file_path.name}' must expose an apply(conn) function."
         )
     if not callable(apply_fn):
         raise TypeError(
-            f"La valeur 'apply' du script '{file_path.name}' n'est pas une fonction callable."
+            f"The 'apply' value of the script '{file_path.name}' is not a callable function."
         )
     return cast(Callable[[psycopg2.extensions.connection], None], apply_fn)
 
 
 def execute_user_init_file(conn: psycopg2.extensions.connection, file_path: Path) -> None:
-    """Exécute un script Python d'initialisation utilisateur via apply(conn)."""
-    logger.info("-> Exécution du script utilisateur : %s", file_path.name)
+    """Runs a Python user initialization script via apply(conn)."""
+    logger.info("-> Running user script: %s", file_path.name)
     apply_fn = load_user_script_apply(file_path)
     apply_fn(conn)
-    logger.info("   [OK] %s appliqué avec succès.", file_path.name)
+    logger.info("   [OK] %s applied successfully.", file_path.name)
 
 
 def list_user_init_files(init_dir: Path) -> list[Path]:
-    """Retourne les scripts Python utilisateur à exécuter dans un ordre stable."""
+    """Returns the Python user scripts to run in a stable order."""
     files = sorted(init_dir.glob("*.py"))
     return [file_path for file_path in files if not file_path.name.startswith("_")]
 
 
 def print_summary(conn: psycopg2.extensions.connection) -> None:
-    """Affiche un récapitulatif des schémas, tables et rôles créés."""
+    """Prints a summary of the schemas, tables and roles created."""
     with conn.cursor() as cur:
         cur.execute(
             """
@@ -139,11 +139,11 @@ def print_summary(conn: psycopg2.extensions.connection) -> None:
         )
         rows = cur.fetchall()
 
-    logger.info("=== Résumé des schémas initialisés ===")
+    logger.info("=== Summary of the initialized schemas ===")
     if not rows:
-        logger.warning("Aucune table trouvée dans les schémas attendus.")
+        logger.warning("No table found in the expected schemas.")
     for schema, count in rows:
-        logger.info(" - Schéma '%s' : %d table(s)", schema, count)
+        logger.info(" - Schema '%s': %d table(s)", schema, count)
 
     with conn.cursor() as cur:
         cur.execute(
@@ -160,29 +160,29 @@ def print_summary(conn: psycopg2.extensions.connection) -> None:
         role = cur.fetchone()
 
     if role:
-        logger.info("=== Rôle applicatif configuré ===")
-        logger.info(" - Rôle '%s' présent avec privilèges restreints.", role[0])
+        logger.info("=== Application role configured ===")
+        logger.info(" - Role '%s' present with restricted privileges.", role[0])
 
 
 def main() -> None:
     logger.info("==================================================")
-    logger.info("Démarrage du conteneur d'initialisation GitRepoReco")
+    logger.info("Starting the GitRepoReco initialization container")
     logger.info("==================================================")
 
     if not SQL_INIT_DIR.exists():
-        logger.error("Le dossier %s est introuvable.", SQL_INIT_DIR)
+        logger.error("The folder %s was not found.", SQL_INIT_DIR)
         sys.exit(1)
     if not USER_INIT_DIR.exists():
-        logger.error("Le dossier %s est introuvable.", USER_INIT_DIR)
+        logger.error("The folder %s was not found.", USER_INIT_DIR)
         sys.exit(1)
 
     sql_files = sorted(SQL_INIT_DIR.glob("*.sql"))
     if not sql_files:
-        logger.warning("Aucun script SQL trouvé dans %s.", SQL_INIT_DIR)
+        logger.warning("No SQL script found in %s.", SQL_INIT_DIR)
 
     user_files = list_user_init_files(USER_INIT_DIR)
     if not user_files:
-        logger.warning("Aucun script utilisateur Python trouvé dans %s.", USER_INIT_DIR)
+        logger.warning("No Python user script found in %s.", USER_INIT_DIR)
 
     conn = wait_for_postgres()
     try:
@@ -196,11 +196,11 @@ def main() -> None:
         conn.commit()
 
         logger.info("==================================================")
-        logger.info("Initialisation terminée avec succès !")
-        logger.info("La base est prête pour Analyse-github et les autres conteneurs.")
+        logger.info("Initialization completed successfully!")
+        logger.info("The database is ready for Analyse-github and the other containers.")
         logger.info("==================================================")
     except Exception as exc:
-        logger.exception("Erreur lors de l'initialisation de la base : %s", exc)
+        logger.exception("Error during database initialization: %s", exc)
         conn.rollback()
         sys.exit(1)
     finally:

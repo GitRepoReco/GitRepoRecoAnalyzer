@@ -1,5 +1,5 @@
-# Analyseur de dérive des données (GitRepoAnalyzer) : API FastAPI + planificateur. CPU uniquement : le GPU reste
-# réservé à l'encodeur. slim (glibc) et non alpine : numpy / scipy / scikit-learn n'ont pas de wheels musl.
+# Data drift analyzer (GitRepoAnalyzer): FastAPI API + scheduler. CPU only: the GPU stays
+# reserved for the encoder. slim (glibc) and not alpine: numpy / scipy / scikit-learn have no musl wheels.
 FROM python:3.12-slim
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
@@ -20,10 +20,10 @@ RUN pip install -r requirements.txt
 
 COPY app/ .
 
-# Aucun secret dans l'image : POSTGRES_PASSWORD, AUTH_SECRET, ADMIN_PASSWORD sont passés à l'exécution (.env).
+# No secret in the image: POSTGRES_PASSWORD, AUTH_SECRET, ADMIN_PASSWORD are passed at runtime (.env).
 EXPOSE 8000
 
-# UN SEUL worker : le verrou "une analyse à la fois" et le planificateur vivent dans le processus.
+# A SINGLE worker: the "one analysis at a time" lock and the scheduler live in the process.
 CMD ["uvicorn", "main:app", "--host", "0.0.0.0", "--port", "8000", "--workers", "1"]
 
 HEALTHCHECK --interval=30s --timeout=5s --start-period=30s --retries=3 \

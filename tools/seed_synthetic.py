@@ -1,15 +1,15 @@
-"""Génère un corpus synthétique (schéma github.* + table d'embeddings) pour tester l'analyseur sans données réelles.
+"""Generates a synthetic corpus (github.* schema + embeddings table) to test the analyzer without real data.
 
-Les embeddings sont un mélange de sujets (directions aléatoires) + une composante commune (anisotropie, comme les
-vrais modèles e5) + du bruit. Aucun appel réseau, aucun modèle : tout vient de numpy.
+The embeddings are a mixture of topics (random directions) + a common component (anisotropy, like the
+real e5 models) + noise. No network call, no model: everything comes from numpy.
 
-  python tools/seed_synthetic.py base   --n 20000                  corpus de référence (collecté il y a 30-120 j)
-  python tools/seed_synthetic.py window --n 1500 --scenario none   nouveaux repos collectés cette semaine
-      scénarios : none | lowstars | drift | emerging
-  python tools/seed_synthetic.py encoder-change --noise 0.15       perturbe tous les vecteurs sans toucher text_hash
+  python tools/seed_synthetic.py base   --n 20000                  reference corpus (collected 30-120 days ago)
+  python tools/seed_synthetic.py window --n 1500 --scenario none   new repos collected this week
+      scenarios: none | lowstars | drift | emerging
+  python tools/seed_synthetic.py encoder-change --noise 0.15       perturbs all the vectors without touching text_hash
 
-Variables : POSTGRES_* (comme l'analyseur ; SEED_POSTGRES_USER/PASSWORD pour un compte administrateur), EMBEDDING_DIM,
-EMBEDDINGS_TABLE (embedding.repo_embeddings par défaut, comme GitRepoSetup).
+Variables: POSTGRES_* (like the analyzer; SEED_POSTGRES_USER/PASSWORD for an administrator account), EMBEDDING_DIM,
+EMBEDDINGS_TABLE (embedding.repo_embeddings by default, like GitRepoSetup).
 """
 import argparse
 import hashlib
@@ -27,7 +27,7 @@ DIM = int(os.getenv("EMBEDDING_DIM", "768"))
 TABLE = os.getenv("EMBEDDINGS_TABLE", "embedding.repo_embeddings")
 MODEL = os.getenv("MODEL_NAME", "intfloat/multilingual-e5-base")
 N_TOPICS = 40
-TOPIC_NAMES = [f"topic{t}" for t in range(N_TOPICS)] + ["quantum-sim"]   # le dernier sert au scénario "emerging"
+TOPIC_NAMES = [f"topic{t}" for t in range(N_TOPICS)] + ["quantum-sim"]   # the last one serves the "emerging" scenario
 LANGS = ["Python", "JavaScript", "TypeScript", "Go", "Rust", "Java", "C++", "C#", "Ruby", "PHP", "Shell", "Kotlin"]
 
 
@@ -46,8 +46,8 @@ def world(seed: int, dim: int):
 
 
 def connect():
-    """Compte ADMIN de la base de test (SEED_POSTGRES_USER/PASSWORD si définis : l'analyseur, lui, utilise un compte
-    limité POSTGRES_USER, comme gitReader en production)."""
+    """ADMIN account of the test database (SEED_POSTGRES_USER/PASSWORD if defined: the analyzer itself uses a
+    limited POSTGRES_USER account, like gitReader in production)."""
     conn = psycopg2.connect(
         host=os.getenv("POSTGRES_HOST", "localhost"), port=int(os.getenv("POSTGRES_PORT", "5432")),
         dbname=os.getenv("POSTGRES_DB", "github_data"),
@@ -83,32 +83,32 @@ def create_tables(conn) -> None:
 
 def generate(conn, n: int, prefix: str, kind: str, scenario: str, seed: int, draw: int = 0) -> None:
     w = world(seed, DIM)
-    r = np.random.default_rng(seed + zlib.crc32(prefix.encode()) % 10_000 + 1 + 100_003 * draw)   # reproductible
+    r = np.random.default_rng(seed + zlib.crc32(prefix.encode()) % 10_000 + 1 + 100_003 * draw)   # reproducible
     with conn.cursor() as cur:
-        cur.execute("SELECT localtimestamp")   # comme CURRENT_TIMESTAMP du collecteur : heure du serveur, sans fuseau
+        cur.execute("SELECT localtimestamp")   # like the collector's CURRENT_TIMESTAMP: server time, no time zone
         now = cur.fetchone()[0]
     is_window = kind == "window"
 
     weights = np.ones(N_TOPICS)
     if scenario == "drift":
-        weights[:8] = 4.0                                # certains sujets doublent ou quadruplent
+        weights[:8] = 4.0                                # some topics double or quadruple
     weights = weights / weights.sum()
     topic = r.choice(N_TOPICS, size=n, p=weights)
     n_emerging = int(0.12 * n) if (is_window and scenario == "emerging") else 0
     if n_emerging:
-        topic[:n_emerging] = N_TOPICS                    # sujet jamais vu dans la référence
+        topic[:n_emerging] = N_TOPICS                    # topic never seen in the reference
 
     if is_window and scenario == "lowstars":
         stars = 100 + np.exp(r.normal(4.6, 0.8, n))
     else:
         stars = 100 + np.exp(r.normal(5.6, 1.4, n))
     stars = stars.astype(int)
-    pop = np.clip((np.log10(stars) - 2.0) / 2.5, 0, 1)   # la popularité influence légèrement le contenu
+    pop = np.clip((np.log10(stars) - 2.0) / 2.5, 0, 1)   # popularity slightly influences the content
 
     noise = r.normal(size=(n, DIM)) / np.sqrt(DIM) * 0.7
     vec = 0.6 * w["common"] + w["topics"][topic] + 0.35 * pop[:, None] * w["popular"] + noise
     if is_window and scenario == "drift":
-        vec = vec + 0.25 * w["topics"][r.integers(0, N_TOPICS, size=n)]   # glissement général de contenu
+        vec = vec + 0.25 * w["topics"][r.integers(0, N_TOPICS, size=n)]   # general content drift
     vec = unit(vec).astype(np.float32)
 
     ids = [f"R_{prefix}{i}" for i in range(n)]
@@ -138,11 +138,11 @@ def generate(conn, n: int, prefix: str, kind: str, scenario: str, seed: int, dra
         execute_values(cur, f"INSERT INTO {TABLE} (repository_id,embedding,text_hash,model_name,embedded_at) VALUES %s "
                             "ON CONFLICT DO NOTHING", emb_rows, page_size=500)
     conn.commit()
-    print(f"{n} repos insérés ({kind}, scénario={scenario}, préfixe={prefix}).")
+    print(f"{n} repos inserted ({kind}, scenario={scenario}, prefix={prefix}).")
 
 
 def encoder_change(conn, noise: float, seed: int) -> None:
-    """Simule un changement de modèle/prétraitement : mêmes textes (text_hash inchangés), vecteurs différents."""
+    """Simulates a model/preprocessing change: same texts (unchanged text_hash), different vectors."""
     r = np.random.default_rng(seed + 99)
     with conn.cursor() as cur:
         cur.execute(f"SELECT repository_id, embedding FROM {TABLE}")
@@ -154,7 +154,7 @@ def encoder_change(conn, noise: float, seed: int) -> None:
         execute_values(cur, f"UPDATE {TABLE} AS t SET embedding = d.e::vector FROM (VALUES %s) AS d(id, e) "
                             "WHERE t.repository_id = d.id", [(i, v.tolist()) for i, v in out], page_size=500)
     conn.commit()
-    print(f"{len(rows)} vecteurs perturbés (bruit={noise}).")
+    print(f"{len(rows)} vectors perturbed (noise={noise}).")
 
 
 def main() -> None:
@@ -165,7 +165,7 @@ def main() -> None:
     p.add_argument("--prefix", default=None)
     p.add_argument("--noise", type=float, default=0.15)
     p.add_argument("--seed", type=int, default=7)
-    p.add_argument("--draw", type=int, default=0, help="numéro de tirage (même monde, autres repos)")
+    p.add_argument("--draw", type=int, default=0, help="draw number (same world, other repos)")
     a = p.parse_args()
     conn = connect()
     register_vector(conn) if a.mode != "base" else None

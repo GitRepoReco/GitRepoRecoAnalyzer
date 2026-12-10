@@ -16,7 +16,7 @@ jobs:
   tests:
     runs-on: ubuntu-latest
 
-    # Base JETABLE : le test d'intégration détruit les schémas github et monitoring.
+    # DISPOSABLE database: the integration test destroys the github and monitoring schemas.
     services:
       postgres:
         image: pgvector/pgvector:pg16
@@ -35,8 +35,8 @@ jobs:
       POSTGRES_HOST: localhost
       POSTGRES_PORT: 5432
       POSTGRES_DB: analyzer_test
-      # Compte de l'analyseur (créé par setup/init-users/40_analyzer_user.py via le vrai init_db.py de GitRepoSetup) ;
-      # l'administrateur ne sert qu'à préparer la base
+      # Analyzer account (created by setup/init-users/40_analyzer_user.py via GitRepoSetup's real init_db.py);
+      # the administrator is only used to prepare the database
       POSTGRES_USER: gitAnalyzer
       POSTGRES_PASSWORD: analyzer_test_pw
       SEED_POSTGRES_USER: postgres

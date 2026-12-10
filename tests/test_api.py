@@ -1,12 +1,12 @@
-"""Tests de l'API sur un vrai PostgreSQL (mêmes conditions et mêmes précautions que test_integration.py) :
-démarrage sur une base NON initialisée, comptes, droits, déclenchement d'une baseline et d'une analyse, lecture."""
+"""API tests on a real PostgreSQL (same conditions and same precautions as test_integration.py):
+startup on a NON-initialized database, accounts, privileges, triggering a baseline and an analysis, reading."""
 import os
 import time
 
 import pytest
 
 if not os.getenv("POSTGRES_HOST") or os.getenv("ANALYZER_TEST_DESTROY_DB") != "1":
-    pytest.skip("définir POSTGRES_HOST et ANALYZER_TEST_DESTROY_DB=1 (base JETABLE uniquement)", allow_module_level=True)
+    pytest.skip("define POSTGRES_HOST and ANALYZER_TEST_DESTROY_DB=1 (DISPOSABLE database only)", allow_module_level=True)
 
 from fastapi.testclient import TestClient                      # noqa: E402
 
@@ -16,7 +16,7 @@ import dbsetup                                                 # noqa: E402
 import seed_synthetic as seed                                  # noqa: E402
 from main import app                                           # noqa: E402
 
-USER, PWD = "alice_test", "un-mot-de-passe-long"
+USER, PWD = "alice_test", "a-long-password"
 
 
 @pytest.fixture(scope="module")
@@ -43,19 +43,19 @@ def _wait(client, headers, job_id, timeout=180):
         if job["status"] != "running":
             return job
         time.sleep(0.5)
-    raise AssertionError("job trop long")
+    raise AssertionError("job too long")
 
 
-# --- mots de passe et jetons (sans base) --------------------------------------------------------------------------
+# --- passwords and tokens (no database) --------------------------------------------------------------------------
 
 def test_password_hash_roundtrip_and_rejects_tampering():
-    h = auth.hash_password("un-mot-de-passe-long")
-    assert h.startswith("scrypt$") and "un-mot-de-passe-long" not in h
-    assert auth.verify_password("un-mot-de-passe-long", h)
-    assert not auth.verify_password("un-mot-de-passe-LONG", h)
+    h = auth.hash_password("a-long-password")
+    assert h.startswith("scrypt$") and "a-long-password" not in h
+    assert auth.verify_password("a-long-password", h)
+    assert not auth.verify_password("a-long-password-LONG", h)
     assert not auth.verify_password("x", "scrypt$garbage")
     assert not auth.verify_password("x", "bcrypt$12$abc$def$ghi$jkl")
-    assert auth.hash_password("un-mot-de-passe-long") != h            # sel aléatoire par compte
+    assert auth.hash_password("a-long-password") != h            # random salt per account
 
 
 def test_token_roundtrip_and_expiry(monkeypatch):
@@ -70,7 +70,7 @@ def test_token_roundtrip_and_expiry(monkeypatch):
         auth.decode_token(expired)
 
 
-# --- profils GitHub : lecture du login saisi (sans base) -----------------------------------------------------------
+# --- GitHub profiles: parsing of the entered login (no database) -----------------------------------------------------------
 
 @pytest.mark.parametrize("text, expected", [
     ("Pixis-py", "pixis-py"), ("  @Meo-Pill ", "meo-pill"), ("github.com/Ge0mega", "ge0mega"),
@@ -90,10 +90,10 @@ def test_parse_login_rejects_the_rest(text):
         profiles.parse_login(text)
 
 
-# --- base non initialisée : le service doit tenir et expliquer -----------------------------------------------------
+# --- non-initialized database: the service must hold up and explain -----------------------------------------------------
 
 def test_service_survives_database_without_analyzer_setup(admin_db):
-    """GitRepoSetup pas encore mis à jour : le compte se connecte mais n'a aucun droit et le schéma analyzer n'existe pas."""
+    """GitRepoSetup not yet updated: the account connects but has no privileges and the analyzer schema does not exist."""
     auth._secret = None
     dbsetup.reset(admin_db, n_base=0, with_analyzer=False)
     with TestClient(app) as client:
@@ -107,16 +107,16 @@ def test_service_survives_database_without_analyzer_setup(admin_db):
         assert client.post("/auth/register", json={"username": USER, "password": PWD}).status_code == 503
         assert client.post("/auth/login", json={"username": USER, "password": PWD}).status_code == 503
         assert client.post("/analyze").status_code == 401
-    with admin_db.cursor() as cur:                                  # et l'analyseur n'a rien créé de lui-même
+    with admin_db.cursor() as cur:                                  # and the analyzer created nothing by itself
         cur.execute("SELECT count(*) FROM information_schema.schemata WHERE schema_name = 'analyzer'")
         assert cur.fetchone()[0] == 0
 
 
-# --- base initialisée ----------------------------------------------------------------------------------------------
+# --- initialized database ----------------------------------------------------------------------------------------------
 
 @pytest.fixture(scope="module")
 def client(admin_db):
-    auth._secret = None                                             # le secret est (re)généré dans la base neuve
+    auth._secret = None                                             # the secret is (re)generated in the fresh database
     dbsetup.reset(admin_db, n_base=3000)
     with TestClient(app) as c:
         yield c
@@ -131,10 +131,10 @@ def test_register_validation_and_duplicates(client):
 
 
 def test_login_failures_and_lockout(client):
-    assert _login(client, "inconnu_xyz", PWD).status_code == 401              # compte inexistant : même réponse
+    assert _login(client, "unknown_xyz", PWD).status_code == 401              # nonexistent account: same response
     for _ in range(3):                                                        # LOGIN_MAX_FAILURES=3 (conftest)
-        assert _login(client, USER, "mauvais-mot-de-passe").status_code == 401
-    assert _login(client, USER, PWD).status_code == 429             # 3 échecs : verrouillé, même avec le bon mot de passe
+        assert _login(client, USER, "wrong-password").status_code == 401
+    assert _login(client, USER, PWD).status_code == 429             # 3 failures: locked, even with the right password
     auth._failures.clear()
     assert _login(client, USER, PWD).status_code == 200
 
@@ -177,15 +177,15 @@ def test_analysis_refused_without_baseline(client):
 
 def test_baseline_refused_while_encoder_is_still_running(client, admin_db):
     headers = _headers(client, cfg.ADMIN_USERNAME, cfg.ADMIN_PASSWORD)
-    with admin_db.cursor() as cur:                       # 4000 repos de plus SANS embedding : corpus encodé à ~43 %
+    with admin_db.cursor() as cur:                       # 4000 more repos WITHOUT an embedding: corpus encoded at ~43%
         cur.execute("INSERT INTO github.repositories (id, name, full_name) "
                     "SELECT 'R_noemb' || i, 'n' || i, 'x/n' || i FROM generate_series(1, 4000) i")
     admin_db.commit()
     try:
         job = _wait(client, headers, client.post("/baseline", json={}, headers=headers).json()["id"])
-        assert job["status"] == "refused" and "encodeur n'a pas fini" in job["message"]
+        assert job["status"] == "refused" and "encoder has not finished" in job["message"]
         assert client.get("/status").json()["baseline"] is None
-        forced = _wait(client, headers, client.post("/baseline", json={"force": True, "name": "forcée"},
+        forced = _wait(client, headers, client.post("/baseline", json={"force": True, "name": "forced"},
                                                     headers=headers).json()["id"])
         assert forced["status"] == "completed"
     finally:
@@ -200,11 +200,11 @@ def test_baseline_then_analysis_end_to_end(client, admin_db):
     headers = _headers(client, cfg.ADMIN_USERNAME, cfg.ADMIN_PASSWORD)
     r = client.post("/baseline", json={"name": "test"}, headers=headers)
     assert r.status_code == 202
-    assert client.post("/analyze", headers=headers).status_code == 409        # un traitement à la fois
+    assert client.post("/analyze", headers=headers).status_code == 409        # one task at a time
     job = _wait(client, headers, r.json()["id"])
     assert job["status"] == "completed", job
 
-    seed.generate(admin_db, 500, "wapi", "window", "none", 7, draw=1)         # 500 nouveaux repos encodés
+    seed.generate(admin_db, 500, "wapi", "window", "none", 7, draw=1)         # 500 newly encoded repos
     r = client.post("/analyze", headers=headers)
     job = _wait(client, headers, r.json()["id"])
     assert job["status"] == "completed" and job["run_id"], job
@@ -260,7 +260,7 @@ def test_projection_end_to_end(client, admin_db):
     assert all(len(k["examples"]) >= 1 for k in c["clusters"])
     assert "other" in c["languages"] and max(d["lang"]) < len(c["languages"])
 
-    for _ in range(cfg.PROJECTION_KEEP + 1):                                  # on ne garde que les dernières projections
+    for _ in range(cfg.PROJECTION_KEEP + 1):                                  # only the latest projections are kept
         job = _wait(client, headers, client.post("/viz/projection", headers=headers).json()["id"], timeout=300)
         assert job["status"] == "completed", job
     with admin_db.cursor() as cur:
@@ -268,18 +268,18 @@ def test_projection_end_to_end(client, admin_db):
         assert cur.fetchone()[0] == cfg.PROJECTION_KEEP
         cur.execute("SELECT count(*) FROM analyzer.projection_points p WHERE NOT EXISTS "
                     "(SELECT 1 FROM analyzer.projections j WHERE j.id = p.projection_id)")
-        assert cur.fetchone()[0] == 0                                         # pas de points orphelins
+        assert cur.fetchone()[0] == 0                                         # no orphan points
 
 
 def test_profile_request_flow(client, admin_db):
     admin = _headers(client, cfg.ADMIN_USERNAME, cfg.ADMIN_PASSWORD)
     viewer = _headers(client, USER, PWD)
     assert client.get("/status").json()["database"]["profiles_ready"] is True
-    assert client.post("/profiles", json={"login": "Pixis-py"}).status_code == 401           # il faut un compte
-    assert client.post("/profiles", json={"login": "Pixis-py"}, headers=viewer).status_code == 403   # ... administrateur
+    assert client.post("/profiles", json={"login": "Pixis-py"}).status_code == 401           # an account is required
+    assert client.post("/profiles", json={"login": "Pixis-py"}, headers=viewer).status_code == 403   # ... administrator required
     assert client.post("/profiles", json={"login": "not a login!"}, headers=admin).status_code == 422
     assert client.post("/profiles", json={"login": "https://gitlab.com/x"}, headers=admin).status_code == 422
-    assert client.get("/profiles/pixis-py").status_code == 404                              # rien pour l'instant
+    assert client.get("/profiles/pixis-py").status_code == 404                              # nothing for now
     assert client.get("/profiles/bad%20login").status_code == 422
 
     r = client.post("/profiles", json={"login": "https://github.com/Pixis-Py/?tab=stars"}, headers=admin)
@@ -288,14 +288,14 @@ def test_profile_request_flow(client, admin_db):
     assert body["login"] == "pixis-py" and body["created"] is True
     req = body["request"]
     assert req["status"] == "pending" and req["max_repos"] == cfg.PROFILE_MAX_REPOS and req["requested_by"] == cfg.ADMIN_USERNAME
-    again = client.post("/profiles", json={"login": "@PIXIS-PY"}, headers=admin).json()      # pas de doublon
+    again = client.post("/profiles", json={"login": "@PIXIS-PY"}, headers=admin).json()      # no duplicate
     assert again["created"] is False and again["request"]["id"] == req["id"]
 
-    st = client.get("/profiles/pixis-py").json()                                            # lecture publique (PUBLIC_READ)
+    st = client.get("/profiles/pixis-py").json()                                            # public read (PUBLIC_READ)
     assert st["profile"] is None and st["repos"] is None and st["request"]["status"] == "pending"
     assert [x["login"] for x in client.get("/profiles").json()["active_requests"]] == ["pixis-py"]
 
-    # Ce que fait le collecteur : prend la demande, écrit les repos et le lien, la termine
+    # What the collector does: takes the request, writes the repos and the link, finishes it
     with admin_db.cursor() as cur:
         cur.execute("SELECT id FROM github.repositories ORDER BY id LIMIT 5")
         ids = [row[0] for row in cur.fetchall()]
@@ -311,11 +311,11 @@ def test_profile_request_flow(client, admin_db):
     listing = client.get("/profiles").json()
     assert listing["items"][0]["login"] == "pixis-py" and listing["items"][0]["n_repos"] == 5 and listing["active_requests"] == []
 
-    # Re-synchronisation possible une fois la précédente terminée : nouvelle demande
+    # Re-synchronization possible once the previous one is finished: new request
     r2 = client.post("/profiles", json={"login": "pixis-py"}, headers=admin).json()
     assert r2["created"] is True and r2["request"]["id"] > req["id"]
     assert client.get("/profiles/pixis-py").json()["request"]["id"] == r2["request"]["id"]
-    with admin_db.cursor() as cur:                                                          # contraintes du schéma
+    with admin_db.cursor() as cur:                                                          # schema constraints
         cur.execute("UPDATE profiles.requests SET status = 'failed', message = 'x' WHERE id = %s", (r2["request"]["id"],))
     admin_db.commit()
 
@@ -323,26 +323,26 @@ def test_profile_request_flow(client, admin_db):
 def test_embeddings_present_at_baseline_are_never_counted_as_new(admin_db):
     with admin_db.cursor() as cur:
         cur.execute("SELECT count(*) FROM analyzer.seen WHERE initial")
-        assert cur.fetchone()[0] == 3000                                      # tout l'état initial est marqué
+        assert cur.fetchone()[0] == 3000                                      # the whole initial state is marked
 
 
 def test_new_baseline_resets_the_window(client, admin_db):
-    """Une nouvelle baseline repart de zéro : les repos arrivés sous la précédente ne sont plus "nouveaux"."""
+    """A new baseline starts from zero: the repos that arrived under the previous one are no longer "new"."""
     headers = _headers(client, cfg.ADMIN_USERNAME, cfg.ADMIN_PASSWORD)
-    seed.generate(admin_db, 400, "wapi", "window", "none", 7, draw=2)         # arrivés après la baseline "test"
+    seed.generate(admin_db, 400, "wapi", "window", "none", 7, draw=2)         # arrived after the "test" baseline
     assert _wait(client, headers, client.post("/analyze", headers=headers).json()["id"])["status"] == "completed"
     assert client.get("/status").json()["seen"]["since_baseline"] >= 400
 
     job = _wait(client, headers, client.post("/baseline", json={"name": "second"}, headers=headers).json()["id"])
     assert job["status"] == "completed", job
-    assert client.get("/status").json()["seen"]["since_baseline"] == 0       # plus rien de "nouveau"
+    assert client.get("/status").json()["seen"]["since_baseline"] == 0       # nothing "new" anymore
     with admin_db.cursor() as cur:
         cur.execute("SELECT count(*) FROM analyzer.seen WHERE NOT initial")
         assert cur.fetchone()[0] == 0
 
     job = _wait(client, headers, client.post("/analyze", headers=headers).json()["id"])
     latest = client.get("/drift/latest").json()
-    assert latest["baseline_name"] == "second" and (latest["n_window"] or 0) == 0   # fenêtre vide, pas de fausse dérive
+    assert latest["baseline_name"] == "second" and (latest["n_window"] or 0) == 0   # empty window, no false drift
     assert latest["status"] == "skipped", latest["status"]
 
 
@@ -357,7 +357,7 @@ def test_cors_preflight_and_headers(client):
 
 
 def test_least_privilege_of_the_analyzer_role(client):
-    """Le rôle créé par 40_analyzer_user.py lit github et embedding, n'écrit que dans analyzer, ne fait aucun DDL."""
+    """The role created by 40_analyzer_user.py reads github and embedding, only writes to analyzer, does no DDL."""
     from psycopg2 import errors
     from database.connection import get_connection
 
@@ -380,15 +380,15 @@ def test_least_privilege_of_the_analyzer_role(client):
     assert denied("UPDATE github.repositories SET stars = 0")
     assert denied("DELETE FROM embedding.repo_embeddings")
     assert denied("UPDATE embedding.repo_embeddings SET model_name = 'x'")
-    assert denied("CREATE TABLE analyzer.intrus (id int)")
-    assert denied("CREATE TABLE public.intrus (id int)")
+    assert denied("CREATE TABLE analyzer.intruder (id int)")
+    assert denied("CREATE TABLE public.intruder (id int)")
     assert denied("ALTER TABLE analyzer.runs ADD COLUMN x int")
     assert denied("DROP TABLE analyzer.runs")
-    # profiles : droits de GitRepoSetup donnés sur tout le schéma (SELECT, INSERT, UPDATE), jamais de suppression ni de DDL
+    # profiles: GitRepoSetup privileges granted on the whole schema (SELECT, INSERT, UPDATE), never delete or DDL
     assert denied("DELETE FROM profiles.requests")
     assert denied("DELETE FROM profiles.profile_repos")
-    assert denied("CREATE TABLE profiles.intrus (id int)")
-    assert not denied("INSERT INTO profiles.requests (login) VALUES ('privilege-check')")      # annulé par le rollback
+    assert denied("CREATE TABLE profiles.intruder (id int)")
+    assert not denied("INSERT INTO profiles.requests (login) VALUES ('privilege-check')")      # cancelled by the rollback
     assert not denied("SELECT count(*) FROM profiles.profile_repos")
     assert not denied("SELECT count(*) FROM github.repositories")
     assert not denied("SELECT count(*) FROM embedding.repo_embeddings")
@@ -396,7 +396,7 @@ def test_least_privilege_of_the_analyzer_role(client):
 
 
 def test_gitreposetup_can_be_rerun_without_loss(client, admin_db):
-    """gitreporeco-setup tourne à chaque démarrage de la stack : nos deux fichiers doivent être idempotents."""
+    """gitreporeco-setup runs at each start of the stack: our two files must be idempotent."""
     with admin_db.cursor() as cur:
         cur.execute("SELECT count(*) FROM analyzer.users")
         before = cur.fetchone()[0]
@@ -419,9 +419,9 @@ def test_secret_is_generated_once_and_survives_restarts(admin_db, monkeypatch):
         token = _login(first, USER, PWD).json()["access_token"]
     first_secret = auth._secret
     assert first_secret and len(first_secret) >= 32
-    auth._secret = None                                             # redémarrage du service
+    auth._secret = None                                             # service restart
     with TestClient(app) as second:
-        assert auth._secret == first_secret                          # relu depuis analyzer.settings
+        assert auth._secret == first_secret                          # re-read from analyzer.settings
         assert second.get("/auth/me", headers={"Authorization": f"Bearer {token}"}).status_code == 200
 
 
@@ -431,13 +431,13 @@ def test_first_account_becomes_admin_when_no_admin_is_configured(admin_db, monke
     auth._secret = None
     dbsetup.reset(admin_db, n_base=0)
     with TestClient(app) as c:
-        assert c.post("/auth/register", json={"username": "premier_compte", "password": PWD}).json()["role"] == "admin"
-        assert c.post("/auth/register", json={"username": "deuxieme_compte", "password": PWD}).json()["role"] == "viewer"
-        assert c.post("/auth/register", json={"username": "troisieme", "password": PWD}).json()["role"] == "viewer"
+        assert c.post("/auth/register", json={"username": "first_account", "password": PWD}).json()["role"] == "admin"
+        assert c.post("/auth/register", json={"username": "second_account", "password": PWD}).json()["role"] == "viewer"
+        assert c.post("/auth/register", json={"username": "third_account", "password": PWD}).json()["role"] == "viewer"
 
 
 def test_configured_admin_prevents_first_come_admin(admin_db, monkeypatch):
-    monkeypatch.setattr(cfg, "AUTH_SECRET", "x" * 40)               # secret fourni par l'environnement
+    monkeypatch.setattr(cfg, "AUTH_SECRET", "x" * 40)               # secret provided by the environment
     auth._secret = None
     dbsetup.reset(admin_db, n_base=0)
     with TestClient(app) as c:
@@ -449,7 +449,7 @@ def test_configured_admin_prevents_first_come_admin(admin_db, monkeypatch):
 def test_private_read_mode(client, monkeypatch):
     monkeypatch.setattr(cfg, "PUBLIC_READ", False)
     assert client.get("/drift/latest").status_code == 401
-    assert client.get("/drift/latest", headers=_headers(client, USER, PWD)).status_code in (200, 404)   # autorisé (404 : base vidée par un test précédent)
+    assert client.get("/drift/latest", headers=_headers(client, USER, PWD)).status_code in (200, 404)   # allowed (404: database emptied by a previous test)
 
 
 def test_registration_tokens_set_the_role(admin_db, monkeypatch):
@@ -464,16 +464,16 @@ def test_registration_tokens_set_the_role(admin_db, monkeypatch):
             if token is not None:
                 body["token"] = token
             return c.post("/auth/register", json=body)
-        assert reg("sans_jeton", None).status_code == 403
-        assert reg("mauvais", "nope").status_code == 403
-        assert reg("viewer_un", "TokView").json()["role"] == "viewer"      # le premier compte n'est PAS admin d'office
-        assert reg("viewer_deux", "TokView2").json()["role"] == "viewer"
-        assert reg("admin_un", "TokAdmin").json()["role"] == "admin"
-        assert reg("admin_deux", "TokAdmin").json()["role"] == "admin"      # plusieurs admins possibles
+        assert reg("no_token", None).status_code == 403
+        assert reg("wrong", "nope").status_code == 403
+        assert reg("viewer_one", "TokView").json()["role"] == "viewer"      # the first account is NOT admin by default
+        assert reg("viewer_two", "TokView2").json()["role"] == "viewer"
+        assert reg("admin_one", "TokAdmin").json()["role"] == "admin"
+        assert reg("admin_two", "TokAdmin").json()["role"] == "admin"      # several admins possible
 
 
 def test_projection_refused_without_baseline(admin_db):
-    """Sans baseline active, la projection est refusée proprement (pas de PCA ni de clusters) et ne laisse rien en base."""
+    """Without an active baseline, the projection is cleanly refused (no PCA) and leaves nothing in the database."""
     dbsetup.reset(admin_db, n_base=400)
     import jobs
     job = jobs.start_projection(wait=True)
@@ -484,8 +484,8 @@ def test_projection_refused_without_baseline(admin_db):
 
 
 def test_visualization_tables_are_optional_for_the_rest_of_the_service(admin_db):
-    """Analyzer déployé AVANT la mise à jour de GitRepoSetup (05_schema_analyzer_viz.sql absent) : la dérive et les comptes
-    fonctionnent comme avant ; seule la visualisation signale ce qui manque."""
+    """Analyzer deployed BEFORE the GitRepoSetup update (05_schema_analyzer_viz.sql absent): drift and accounts
+    work as before; only the visualization reports what is missing."""
     auth._secret = None
     dbsetup.reset(admin_db, n_base=0, with_viz=False)
     with TestClient(app) as c:
@@ -498,12 +498,12 @@ def test_visualization_tables_are_optional_for_the_rest_of_the_service(admin_db)
         admin = _headers(c, cfg.ADMIN_USERNAME, cfg.ADMIN_PASSWORD)
         r = c.post("/viz/projection", headers=admin)
         assert r.status_code == 409 and "05_schema_analyzer_viz.sql" in r.json()["detail"]["message"]
-        assert c.get("/drift/latest").status_code == 404                    # la dérive, elle, répond normalement
+        assert c.get("/drift/latest").status_code == 404                    # drift, for its part, answers normally
 
 
 def test_profile_tables_are_optional_for_the_rest_of_the_service(admin_db):
-    """Analyzer déployé AVANT la mise à jour de GitRepoSetup (05_schema_profiles.sql absent) : dérive, comptes et
-    visualisation fonctionnent comme avant ; seuls les profils signalent ce qui manque."""
+    """Analyzer deployed BEFORE the GitRepoSetup update (05_schema_profiles.sql absent): drift, accounts and
+    visualization work as before; only the profiles report what is missing."""
     auth._secret = None
     dbsetup.reset(admin_db, n_base=0, with_profiles=False)
     with TestClient(app) as c:
@@ -515,5 +515,5 @@ def test_profile_tables_are_optional_for_the_rest_of_the_service(admin_db):
         admin = _headers(c, cfg.ADMIN_USERNAME, cfg.ADMIN_PASSWORD)
         r = c.post("/profiles", json={"login": "pixis-py"}, headers=admin)
         assert r.status_code == 409 and "05_schema_profiles.sql" in r.json()["detail"]["message"]
-        assert c.get("/profiles/pixis-py").status_code == 503                       # table absente : message clair, pas de plantage
+        assert c.get("/profiles/pixis-py").status_code == 503                       # table missing: clear message, no crash
         assert c.get("/drift/latest").status_code == 404

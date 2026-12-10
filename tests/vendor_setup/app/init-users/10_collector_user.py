@@ -8,7 +8,7 @@ POSTGRES_DB = os.getenv("POSTGRES_DB", "github_data")
 
 
 def apply(conn) -> None:
-    """Crée et configure le rôle applicatif collector avec privilèges DML restreints."""
+    """Creates and configures the collector application role with restricted DML privileges."""
     with conn.cursor() as cur:
         ensure_login_role(cur, COLLECTOR_DB_USER, COLLECTOR_DB_PASSWORD)
         grant_db_connect(cur, POSTGRES_DB, COLLECTOR_DB_USER)

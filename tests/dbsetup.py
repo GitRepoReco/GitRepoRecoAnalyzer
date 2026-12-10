@@ -1,10 +1,10 @@
-"""Prépare une base JETABLE en exécutant le VRAI flux de GitRepoSetup (tests/vendor_setup = copie de son dossier app/),
-auquel on ajoute les deux fichiers de l'analyseur (setup/init-scripts/04_schema_analyzer.sql et
-setup/init-users/40_analyzer_user.py). On teste ainsi le DDL réel du collecteur, les rôles réels (gitCollector, gitReader,
-gitEmbder, casse mixte comprise) et les droits de l'analyseur tels qu'ils seront en production.
+"""Prepares a DISPOSABLE database by running the REAL GitRepoSetup flow (tests/vendor_setup = copy of its app/ folder),
+to which the analyzer's two files are added (setup/init-scripts/04_schema_analyzer.sql and
+setup/init-users/40_analyzer_user.py). This tests the collector's real DDL, the real roles (gitCollector, gitReader,
+gitEmbder, mixed case included) and the analyzer's privileges as they will be in production.
 
-L'analyseur se connecte avec POSTGRES_USER / POSTGRES_PASSWORD (son compte limité) ; SEED_POSTGRES_USER / PASSWORD sont
-l'administrateur de la base de test. NE JAMAIS pointer ces tests vers une vraie base : ils détruisent les schémas.
+The analyzer connects with POSTGRES_USER / POSTGRES_PASSWORD (its limited account); SEED_POSTGRES_USER / PASSWORD are
+the test database administrator. NEVER point these tests at a real database: they destroy the schemas.
 """
 import os
 import shutil
@@ -37,8 +37,8 @@ def _setup_env() -> dict:
 
 
 def _grant_profiles_to_vendor_roles(app: Path) -> None:
-    """GitRepoSetup (prod) a ajouté le schéma `profiles` aux scripts de rôles du collecteur et du lecteur : on reproduit
-    ces deux lignes sur la copie de test (vendor_setup), qui date d'avant."""
+    """GitRepoSetup (prod) added the `profiles` schema to the collector and reader role scripts: these
+    two lines are reproduced on the test copy (vendor_setup), which predates it."""
     patches = {
         "10_collector_user.py": ('grant_schema_dml(cur, "monitoring", COLLECTOR_DB_USER)',
                                  'grant_schema_dml(cur, "profiles", COLLECTOR_DB_USER)'),
@@ -48,12 +48,12 @@ def _grant_profiles_to_vendor_roles(app: Path) -> None:
     for name, (anchor, line) in patches.items():
         path = app / "init-users" / name
         text = path.read_text(encoding="utf-8")
-        assert anchor in text, f"{name} : ligne d'ancrage introuvable dans vendor_setup"
+        assert anchor in text, f"{name}: anchor line not found in vendor_setup"
         path.write_text(text.replace(anchor, anchor + "\n        " + line, 1), encoding="utf-8")
 
 
 def run_gitreposetup(with_analyzer: bool = True, with_viz: bool = True, with_profiles: bool = True) -> subprocess.CompletedProcess:
-    """Exécute init_db.py (celui de GitRepoSetup) dans un dossier temporaire contenant nos deux fichiers."""
+    """Runs init_db.py (GitRepoSetup's) in a temporary folder containing our two files."""
     with tempfile.TemporaryDirectory() as tmp:
         app = Path(tmp) / "app"
         shutil.copytree(VENDOR_APP, app)
@@ -61,7 +61,7 @@ def run_gitreposetup(with_analyzer: bool = True, with_viz: bool = True, with_pro
             for name in ("04_schema_analyzer.sql", "05_schema_analyzer_viz.sql")[:2 if with_viz else 1]:
                 shutil.copy(ROOT / "setup" / "init-scripts" / name, app / "init-scripts")
             shutil.copy(ROOT / "setup" / "init-users" / "40_analyzer_user.py", app / "init-users")
-            if not with_profiles:         # Setup d'avant les profils : le script de rôle ne connaît pas encore ce schéma
+            if not with_profiles:         # Setup from before profiles: the role script does not know this schema yet
                 path = app / "init-users" / "40_analyzer_user.py"
                 path.write_text("".join(l for l in path.read_text(encoding="utf-8").splitlines(True) if '"profiles"' not in l),
                                 encoding="utf-8")
@@ -71,7 +71,7 @@ def run_gitreposetup(with_analyzer: bool = True, with_viz: bool = True, with_pro
         result = subprocess.run([sys.executable, "-I", str(app / "init_db.py")], env=_setup_env(),
                                 capture_output=True, text=True, timeout=120)
     if result.returncode != 0:
-        raise RuntimeError(f"init_db.py a échoué :\n{result.stdout}\n{result.stderr}")
+        raise RuntimeError(f"init_db.py failed:\n{result.stdout}\n{result.stderr}")
     return result
 
 
@@ -82,7 +82,7 @@ def reset(admin, n_base: int = 0, with_analyzer: bool = True, with_viz: bool = T
     admin.commit()
     run_gitreposetup(with_analyzer, with_viz, with_profiles)
     if not with_analyzer:
-        # Un compte existe mais n'a aucun droit sur la base (GitRepoSetup pas encore mis à jour)
+        # An account exists but has no privileges on the database (GitRepoSetup not yet updated)
         role = os.environ["POSTGRES_USER"]
         with admin.cursor() as cur:
             cur.execute("SELECT 1 FROM pg_roles WHERE rolname = %s", (role,))
@@ -94,7 +94,7 @@ def reset(admin, n_base: int = 0, with_analyzer: bool = True, with_viz: bool = T
         admin.commit()
     seed.register_vector(admin)
     with admin.cursor() as cur:
-        # Le DDL réel est vector(768) ; les tests travaillent en dimension réduite (EMBEDDING_DIM, table vide ici)
+        # The real DDL is vector(768); the tests work in reduced dimension (EMBEDDING_DIM, empty table here)
         cur.execute(sql.SQL("ALTER TABLE {}.{} ALTER COLUMN embedding TYPE vector({})").format(
             *map(sql.Identifier, seed.TABLE.split(".")), sql.SQL(str(seed.DIM))))
     admin.commit()

@@ -1,8 +1,8 @@
-"""Vérification (jamais de DDL) de l'état de la base partagée.
+"""Check (never any DDL) of the state of the shared database.
 
-L'analyseur ne crée ni ne modifie aucun objet : le schéma `analyzer` et ses tables sont créés par GitRepoSetup
-(init-scripts/04_schema_analyzer.sql, qui inclut la visualisation) et `profiles` (05_schema_profiles.sql), le rôle par init-users/40_analyzer_user.py. Tant qu'ils manquent, l'API démarre et
-le dit clairement dans GET /status au lieu de planter."""
+The analyzer neither creates nor modifies any object: the `analyzer` schema and its tables are created by GitRepoSetup
+(init-scripts/04_schema_analyzer.sql, which includes the visualization) and `profiles` (05_schema_profiles.sql), the role by init-users/40_analyzer_user.py. As long as they are missing, the API starts and
+says so clearly in GET /status instead of crashing."""
 import logging
 from typing import Any
 
@@ -13,9 +13,9 @@ from config import EMBEDDINGS_TABLE
 logger = logging.getLogger(__name__)
 DBConn = Any
 
-# Tables lues (SELECT uniquement)
+# Tables read (SELECT only)
 READ_TABLES = ("github.repositories", "github.readmes", EMBEDDINGS_TABLE)
-# Tables écrites par l'analyseur (schéma analyzer, créé par GitRepoSetup)
+# Tables written by the analyzer (schema analyzer, created by GitRepoSetup)
 STORE_TABLES = (
     "analyzer.baselines",
     "analyzer.runs",
@@ -23,10 +23,10 @@ STORE_TABLES = (
     "analyzer.seen",
 )
 AUTH_TABLES = ("analyzer.users", "analyzer.settings")
-# Visualisation : volontairement À PART de STORE_TABLES, pour que l'analyse de dérive ne dépende pas de ces tables (déploiement progressif)
+# Visualization: deliberately SEPARATE from STORE_TABLES, so that drift analysis does not depend on these tables (progressive deployment)
 VIZ_TABLES = ("analyzer.projections", "analyzer.projection_points")
-# Profils GitHub (schéma `profiles`, créé par GitRepoSetup : 05_schema_profiles.sql) : de même À PART. L'analyseur crée les
-# demandes (lecture + insertion + mise à jour, jamais de suppression) ; le collecteur les traite.
+# GitHub profiles (schema `profiles`, created by GitRepoSetup: 05_schema_profiles.sql): likewise SEPARATE. The analyzer creates the
+# requests (read + insert + update, never delete); the collector processes them.
 PROFILE_TABLES_WRITE = ("profiles.requests",)
 PROFILE_TABLES_READ = ("profiles.profiles", "profiles.profile_repos")
 PROFILE_PRIVILEGES = ("SELECT", "INSERT", "UPDATE")
@@ -48,17 +48,17 @@ def _scalar(cur) -> Any:
 def _check_tables(cur, tables: tuple[str, ...], privileges: tuple[str, ...], usable: set[str]) -> list[str]:
     problems: list[str] = []
     for table in tables:
-        if table.split(".")[0] not in usable:      # interroger une table d'un schéma sans USAGE lèverait une erreur
-            problems.append(f"table inaccessible : {table} (schéma absent ou sans droit USAGE)")
+        if table.split(".")[0] not in usable:      # querying a table of a schema without USAGE would raise an error
+            problems.append(f"table inaccessible: {table} (schema missing or without USAGE privilege)")
             continue
         cur.execute("SELECT to_regclass(%s)", (table,))
         if _scalar(cur) is None:
-            problems.append(f"table manquante : {table}")
+            problems.append(f"table missing: {table}")
             continue
         for privilege in privileges:
             cur.execute("SELECT has_table_privilege(current_user, %s, %s)", (table, privilege))
             if not bool(_scalar(cur)):
-                problems.append(f"droit {privilege} manquant sur {table}")
+                problems.append(f"{privilege} privilege missing on {table}")
         column = SEQUENCE_COLUMNS.get(table)
         if column and "INSERT" in privileges:
             cur.execute("SELECT pg_get_serial_sequence(%s, %s)", (table, column))
@@ -66,12 +66,12 @@ def _check_tables(cur, tables: tuple[str, ...], privileges: tuple[str, ...], usa
             if sequence is not None:
                 cur.execute("SELECT has_sequence_privilege(current_user, %s, 'USAGE')", (sequence,))
                 if not bool(_scalar(cur)):
-                    problems.append(f"droit USAGE manquant sur la séquence {sequence}")
+                    problems.append(f"USAGE privilege missing on sequence {sequence}")
     return problems
 
 
 def check_database(conn: DBConn) -> dict[str, Any]:
-    """État de préparation de la base, par fonctionnalité. Lecture seule, ne lève pas d'exception métier."""
+    """Readiness state of the database, per feature. Read-only, raises no business exception."""
     report: dict[str, Any] = {"current_user": None, "reads": [], "store": [], "auth": [], "viz": [], "profiles": [], "schemas": []}
     try:
         with conn.cursor() as cur:
@@ -81,11 +81,11 @@ def check_database(conn: DBConn) -> dict[str, Any]:
             for schema in dict.fromkeys(("github", "analyzer", EMBEDDINGS_TABLE.split(".")[0])):
                 cur.execute("SELECT to_regnamespace(%s)", (schema,))
                 if _scalar(cur) is None:
-                    report["schemas"].append(f"schéma manquant : {schema}")
+                    report["schemas"].append(f"schema missing: {schema}")
                     continue
                 cur.execute("SELECT has_schema_privilege(current_user, %s, 'USAGE')", (schema,))
                 if not bool(_scalar(cur)):
-                    report["schemas"].append(f"droit USAGE manquant sur le schéma {schema}")
+                    report["schemas"].append(f"USAGE privilege missing on schema {schema}")
                     continue
                 usable.add(schema)
             report["reads"] = _check_tables(cur, READ_TABLES, ("SELECT",), usable)
@@ -105,7 +105,7 @@ def check_database(conn: DBConn) -> dict[str, Any]:
         conn.commit()
     except psycopg2.Error as exc:
         conn.rollback()
-        report["schemas"].append(f"vérification impossible : {exc.__class__.__name__}")
+        report["schemas"].append(f"check impossible: {exc.__class__.__name__}")
     report["analysis_ready"] = not (report["schemas"] or report["reads"] or report["store"])
     report["auth_ready"] = not (report["schemas"] or report["auth"])
     report["store_ready"] = not (report["schemas"] or report["store"])

@@ -8,11 +8,11 @@ POSTGRES_DB = os.getenv("POSTGRES_DB", "github_data")
 
 
 def apply(conn) -> None:
-    """Crée et configure l'utilisateur de l'analyseur de dérive (GitRepoAnalyzer).
+    """Creates and configures the drift analyzer's user (GitRepoAnalyzer).
 
-    Lecture seule sur les données collectées et les embeddings, lecture/écriture sur son propre schéma `analyzer`
-    (créé par 04_schema_analyzer.sql). Aucun droit DDL, aucun accès à `monitoring` ni à `public`.
-    Schéma `profiles` (06_schema_profiles.sql) : lecture + création de demandes, sans DELETE.
+    Read-only on the collected data and the embeddings, read/write on its own `analyzer` schema
+    (created by 04_schema_analyzer.sql). No DDL privilege, no access to `monitoring` or `public`.
+    Schema `profiles` (06_schema_profiles.sql): read + request creation, no DELETE.
     """
     with conn.cursor() as cur:
         ensure_login_role(cur, ANALYZER_DB_USER, ANALYZER_DB_PASSWORD)
@@ -21,5 +21,5 @@ def apply(conn) -> None:
         grant_schema_read_only(cur, "github", ANALYZER_DB_USER)
         grant_schema_read_only(cur, "embedding", ANALYZER_DB_USER)
         grant_schema_dml(cur, "analyzer", ANALYZER_DB_USER)
-        # Profils : crée les demandes saisies par un admin et lit leur état (le collecteur les traite)
+        # Profiles: creates the requests entered by an admin and reads their state (the collector processes them)
         grant_schema_read_insert(cur, "profiles", ANALYZER_DB_USER)

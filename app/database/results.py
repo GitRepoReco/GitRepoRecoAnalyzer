@@ -1,4 +1,4 @@
-"""Persistance : baselines, runs et métriques (schéma analyzer)."""
+"""Persistence: baselines, runs and metrics (schema analyzer)."""
 import json
 from datetime import datetime
 from typing import Any
@@ -34,7 +34,7 @@ def save_baseline(conn: DBConn, b: Baseline, config: dict, activate: bool = True
 
 
 def load_active_baseline(conn: DBConn) -> tuple[Baseline, dict] | None:
-    """Baseline active (ou None) et sa ligne de métadonnées (model_name, config, created_at...)."""
+    """Active baseline (or None) and its metadata row (model_name, config, created_at...)."""
     with conn.cursor() as cur:
         cur.execute(
             """
@@ -53,7 +53,7 @@ def load_active_baseline(conn: DBConn) -> tuple[Baseline, dict] | None:
 
 
 def load_active_baseline_info(conn: DBConn) -> dict | None:
-    """Métadonnées de la baseline active, sans charger ses artefacts (colonne binaire volumineuse)."""
+    """Metadata of the active baseline, without loading its artifacts (large binary column)."""
     with conn.cursor() as cur:
         cur.execute(
             "SELECT id, name, model_name, embeddings_table, n_reference, created_at "

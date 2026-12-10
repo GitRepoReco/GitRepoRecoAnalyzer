@@ -1,7 +1,7 @@
-"""Profils GitHub saisis par un administrateur (schéma `profiles`, créé par GitRepoSetup : 05_schema_profiles.sql).
+"""GitHub profiles entered by an administrator (schema `profiles`, created by GitRepoSetup: 05_schema_profiles.sql).
 
-L'analyseur ne fait que CRÉER la demande et en lire l'état : c'est le collecteur qui récupère les repos du compte,
-les écrit dans github.repositories / github.readmes et remplit profiles.profile_repos. L'encodeur les vectorise ensuite."""
+The analyzer only CREATES the request and reads its state: the collector is what fetches the account's repos,
+writes them to github.repositories / github.readmes and fills profiles.profile_repos. The encoder then vectorizes them."""
 import re
 from typing import Any
 
@@ -11,7 +11,7 @@ import config as cfg
 
 DBConn = Any
 
-LOGIN_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,38}$")          # identique à la contrainte CHECK du schéma
+LOGIN_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,38}$")          # identical to the schema's CHECK constraint
 _URL_RE = re.compile(r"^(?:https?://)?(?:www\.)?github\.com/([^/?#\s]+)", re.IGNORECASE)
 RELATIONS = ("starred", "owned", "watching")
 
@@ -21,8 +21,8 @@ class InvalidLogin(ValueError):
 
 
 def parse_login(text: str) -> str:
-    """Nom d'utilisateur GitHub à partir d'un nom, d'un @nom ou d'un lien de profil (https://github.com/nom, avec ou sans
-    chemin / paramètres). Retourne le login en minuscules ; lève InvalidLogin sinon."""
+    """GitHub username from a name, an @name or a profile link (https://github.com/name, with or without
+    path / parameters). Returns the login in lowercase; raises InvalidLogin otherwise."""
     value = (text or "").strip()
     match = _URL_RE.match(value)
     if match:
@@ -42,8 +42,8 @@ def _request_row(row: dict | None) -> dict | None:
 
 
 def create_request(conn: DBConn, login: str, requested_by: str | None) -> tuple[dict, bool]:
-    """Crée une demande de synchronisation. S'il en existe déjà une en attente ou en cours pour ce login, la renvoie
-    (created=False) au lieu d'en ajouter une seconde."""
+    """Creates a synchronization request. If one is already pending or running for this login, returns it
+    (created=False) instead of adding a second one."""
     with conn.cursor(cursor_factory=RealDictCursor) as cur:
         cur.execute(
             "INSERT INTO profiles.requests (login, max_repos, requested_by) VALUES (%s, %s, %s) "
@@ -66,7 +66,7 @@ def latest_request(conn: DBConn, login: str) -> dict | None:
 
 
 def get_profile(conn: DBConn, login: str) -> dict | None:
-    """Profil synchronisé (nombre de repos par type de lien) et dernière demande ; None si ni l'un ni l'autre n'existe."""
+    """Synchronized profile (number of repos per link type) and latest request; None if neither exists."""
     with conn.cursor(cursor_factory=RealDictCursor) as cur:
         cur.execute("SELECT login, display_name, avatar_url, html_url, synced_at FROM profiles.profiles WHERE login = %s",
                     (login,))
@@ -86,7 +86,7 @@ def get_profile(conn: DBConn, login: str) -> dict | None:
 
 
 def list_profiles(conn: DBConn, limit: int = 100) -> tuple[list[dict], list[dict]]:
-    """(profils connus, demandes en attente ou en cours). Profils : les plus récemment synchronisés d'abord, avec le nombre de repos."""
+    """(known profiles, pending or running requests). Profiles: most recently synchronized first, with the number of repos."""
     with conn.cursor(cursor_factory=RealDictCursor) as cur:
         cur.execute(
             "SELECT p.login, p.display_name, p.avatar_url, p.html_url, p.synced_at, "

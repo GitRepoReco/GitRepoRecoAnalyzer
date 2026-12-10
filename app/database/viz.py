@@ -1,4 +1,4 @@
-"""Persistance et lecture des projections (schéma analyzer, créé par GitRepoSetup : 05_schema_analyzer_viz.sql)."""
+"""Persistence and reading of the projections (schema analyzer, created by GitRepoSetup: 05_schema_analyzer_viz.sql)."""
 from typing import Any
 
 from psycopg2.extras import Json, execute_values
@@ -11,7 +11,7 @@ INSERT_PAGE = 5000
 
 def save_projection(conn: DBConn, baseline_id: int | None, n_components: int, params: dict, meta: dict,
                     points: list[tuple]) -> int:
-    """Écrit la projection ET ses points dans UNE transaction (tout ou rien), puis supprime les plus anciennes.
+    """Writes the projection AND its points in ONE transaction (all or nothing), then deletes the oldest ones.
     `points` : (repository_id, full_name, x, y, z, cluster, stars, language, created_year)."""
     with conn.cursor() as cur:
         cur.execute(

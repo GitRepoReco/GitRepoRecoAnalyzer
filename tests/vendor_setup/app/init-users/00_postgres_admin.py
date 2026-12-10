@@ -8,7 +8,7 @@ POSTGRES_DB = os.getenv("POSTGRES_DB", "github_data")
 
 
 def apply(conn) -> None:
-    """Assure l'existence du rôle admin configuré et son accès à la base cible."""
+    """Ensures the configured admin role exists and has access to the target database."""
     with conn.cursor() as cur:
         ensure_login_role(cur, POSTGRES_USER, POSTGRES_PASSWORD, rotate_password=False)
         grant_db_connect(cur, POSTGRES_DB, POSTGRES_USER)

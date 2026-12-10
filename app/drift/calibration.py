@@ -1,9 +1,9 @@
-"""Calibration : quelle valeur de métrique est "normale" quand il n'y a PAS de dérive ?
+"""Calibration: which metric value is "normal" when there is NO drift?
 
-On répond empiriquement : on tire des paires d'échantillons disjoints dans la référence (qui suivent par
-construction la même distribution) et on mesure la métrique sur chaque paire. La moyenne et l'écart-type de ces
-valeurs forment la loi nulle ; l'écart de la valeur observée à cette loi (z-score) fixe le statut.
-La calibration se fait à la même taille d'échantillon que la comparaison réelle (les métriques en dépendent).
+We answer empirically: we draw pairs of disjoint samples from the reference (which by
+construction follow the same distribution) and measure the metric on each pair. The mean and standard deviation of these
+values form the null distribution; the gap of the observed value to this distribution (z-score) sets the status.
+Calibration is done at the same sample size as the real comparison (the metrics depend on it).
 """
 from dataclasses import dataclass
 
@@ -22,18 +22,18 @@ class Graded:
     value: float
     null_mean: float
     null_std: float
-    z_score: float       # informatif seulement (voir grade) : ne sert PAS à décider du statut
+    z_score: float       # informative only (see grade): is NOT used to decide the status
     p_value: float
     status: str
 
 
 def _gamma_pvalue(value: float, null_values: np.ndarray) -> float:
-    """P(statistique >= value | pas de dérive), loi Gamma ajustée par moments sur les valeurs du null.
+    """P(statistic >= value | no drift), Gamma distribution fitted by moments on the null values.
 
-    Les métriques utilisées (JS, KS, MMD², Fréchet, décalage de centroïde...) sont des écarts quadratiques de type
-    chi² : positifs, asymétriques, à queue lourde. Un z-score gaussien y surestime fortement la significativité
-    (mesuré par simulation : ~19 % de runs avec warning sans aucune dérive, contre ~5 % avec cette loi Gamma).
-    Un décalage (loc) autorise les valeurs négatives (MMD² non biaisé)."""
+    The metrics used (JS, KS, MMD², Fréchet, centroid shift...) are quadratic deviations of the
+    chi² type: positive, asymmetric, heavy-tailed. A Gaussian z-score strongly overestimates the significance
+    (measured by simulation: ~19% of runs with a warning without any drift, versus ~5% with this Gamma distribution).
+    A shift (loc) allows negative values (unbiased MMD²)."""
     std = float(np.std(null_values, ddof=1)) if len(null_values) > 1 else 0.0
     loc = float(np.min(null_values)) - std
     x = null_values - loc
@@ -49,7 +49,7 @@ def grade(value: float, null_values: np.ndarray) -> Graded:
     std = float(np.std(null_values, ddof=1)) if len(null_values) > 1 else 0.0
     z = (value - mean) / max(std, 0.1 * abs(mean), 1e-9)
     p = _gamma_pvalue(value, null_values)
-    # Garde-fou : une valeur qui reste dans la plage observée sous H0 n'est jamais une alerte
+    # Safeguard: a value that stays within the range observed under H0 is never an alert
     if value <= float(np.max(null_values)):
         status = "ok"
     else:
@@ -58,7 +58,7 @@ def grade(value: float, null_values: np.ndarray) -> Graded:
 
 
 def draw_pair(rng: np.random.Generator, pool_size: int, n: int) -> tuple[np.ndarray, np.ndarray]:
-    """Deux sous-échantillons disjoints de taille n (aléatoires simples)."""
+    """Two disjoint subsamples of size n (simple random)."""
     perm = rng.permutation(pool_size)
     return perm[:n], perm[n:2 * n]
 
@@ -66,7 +66,7 @@ def draw_pair(rng: np.random.Generator, pool_size: int, n: int) -> tuple[np.ndar
 def draw_pair_stratified(
     rng: np.random.Generator, pool_bins: np.ndarray, counts: dict[int, int]
 ) -> tuple[np.ndarray, np.ndarray]:
-    """Deux sous-échantillons disjoints avec `counts[b]` points chacun dans la tranche de stars b."""
+    """Two disjoint subsamples with `counts[b]` points each in the stars bin b."""
     a_parts, b_parts = [], []
     for b, c in counts.items():
         members = rng.permutation(np.where(pool_bins == b)[0])
@@ -78,11 +78,11 @@ def draw_pair_stratified(
 def plan_matching(
     rng: np.random.Generator, window: Sample, ref: Sample, min_size: int, max_size: int, max_unmatched: float = 0.2
 ) -> tuple[np.ndarray, dict[int, int], float] | None:
-    """Prépare la comparaison "à popularité égale" : sous-échantillonne la fenêtre pour que, dans chaque tranche
-    de stars, la référence ait au moins 2x plus de points (une paire disjointe pour la calibration + un tirage réel).
+    """Prepares the "equal popularity" comparison: subsamples the window so that, in each stars
+    bin, the reference has at least 2x more points (a disjoint pair for the calibration + a real draw).
 
-    Renvoie (indices de la fenêtre retenus, effectifs par tranche, part de la fenêtre sans équivalent dans la
-    référence) ou None si le support de la référence est insuffisant."""
+    Returns (indices of the window kept, counts per bin, share of the window with no equivalent in the
+    reference) or None if the reference's support is insufficient."""
     w_bins, r_bins = star_bins(window.feats["stars"]), star_bins(ref.feats["stars"])
     avail = {int(b): int((r_bins == b).sum()) for b in np.unique(r_bins)}
     matchable = np.array([int(b) in avail for b in w_bins])
@@ -106,8 +106,8 @@ def null_distribution(
     ref: Sample, ctx: Baseline, metrics: dict[str, MetricFn], reps: int, rng: np.random.Generator,
     n: int | None = None, counts: dict[int, int] | None = None,
 ) -> dict[str, np.ndarray]:
-    """Valeurs des métriques sur `reps` paires disjointes de la référence (simples si `counts` est None,
-    stratifiées par tranche de stars sinon)."""
+    """Metric values on `reps` disjoint pairs of the reference (simple if `counts` is None,
+    stratified by stars bin otherwise)."""
     out: dict[str, list[float]] = {name: [] for name in metrics}
     ref_bins = star_bins(ref.feats["stars"]) if counts is not None else None
     for _ in range(reps):

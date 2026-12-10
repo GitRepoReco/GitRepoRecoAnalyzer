@@ -60,7 +60,7 @@ def revoke_schema_all(cur, schema_name: str, username: str) -> None:
 
 
 def revoke_all_schemas(cur, username: str) -> None:
-    # Récupération de tous les schémas existants
+    # Retrieval of all existing schemas
     cur.execute("""
         SELECT schema_name
         FROM information_schema.schemata
@@ -73,28 +73,28 @@ def revoke_all_schemas(cur, username: str) -> None:
         schema_ident = sql.Identifier(schema_name)
         user_ident = sql.Identifier(username)
 
-        # Révocation des droits sur le schéma
+        # Revocation of privileges on the schema
         cur.execute(
             sql.SQL("REVOKE ALL PRIVILEGES ON SCHEMA {} FROM {};").format(
                 schema_ident, user_ident
             )
         )
 
-        # Révocation des droits sur les tables et vues
+        # Revocation of privileges on tables and views
         cur.execute(
             sql.SQL("REVOKE ALL PRIVILEGES ON ALL TABLES IN SCHEMA {} FROM {};").format(
                 schema_ident, user_ident
             )
         )
 
-        # Révocation des droits sur les séquences
+        # Revocation of privileges on sequences
         cur.execute(
             sql.SQL("REVOKE ALL PRIVILEGES ON ALL SEQUENCES IN SCHEMA {} FROM {};").format(
                 schema_ident, user_ident
             )
         )
 
-        # Révocation des droits sur les fonctions
+        # Revocation of privileges on functions
         cur.execute(
             sql.SQL("REVOKE ALL PRIVILEGES ON ALL FUNCTIONS IN SCHEMA {} FROM {};").format(
                 schema_ident, user_ident

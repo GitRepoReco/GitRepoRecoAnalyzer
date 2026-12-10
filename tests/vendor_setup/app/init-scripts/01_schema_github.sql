@@ -1,12 +1,12 @@
 -- ========================================================
 -- 01_schema_github.sql
--- Schéma et tables pour le collecteur de données Analyse-github
+-- Schema and tables for the Analyse-github data collector
 -- ========================================================
 
 CREATE SCHEMA IF NOT EXISTS github;
 
 -- --------------------------------------------------------
--- github.repositories — état courant de chaque repo
+-- github.repositories — current state of each repo
 -- --------------------------------------------------------
 CREATE TABLE IF NOT EXISTS github.repositories (
     id                   VARCHAR(100) PRIMARY KEY,
@@ -68,7 +68,7 @@ CREATE INDEX IF NOT EXISTS idx_repositories_updated_at ON github.repositories(up
 CREATE INDEX IF NOT EXISTS idx_repositories_last_checked ON github.repositories(last_checked_at);
 
 -- --------------------------------------------------------
--- github.readmes — historique des README par commit
+-- github.readmes — history of READMEs per commit
 -- --------------------------------------------------------
 CREATE TABLE IF NOT EXISTS github.readmes (
     id              BIGSERIAL PRIMARY KEY,
@@ -83,7 +83,7 @@ CREATE TABLE IF NOT EXISTS github.readmes (
 CREATE INDEX IF NOT EXISTS idx_readmes_repository_id ON github.readmes(repository_id);
 
 -- --------------------------------------------------------
--- github.repository_snapshots — évolution dans le temps
+-- github.repository_snapshots — evolution over time
 -- --------------------------------------------------------
 CREATE TABLE IF NOT EXISTS github.repository_snapshots (
     id                  BIGSERIAL PRIMARY KEY,
@@ -111,7 +111,7 @@ CREATE INDEX IF NOT EXISTS idx_snapshots_repository_at
     ON github.repository_snapshots(repository_id, snapshot_at);
 
 -- --------------------------------------------------------
--- github.collection_progress — reprise pagination historique
+-- github.collection_progress — resumption of historical pagination
 -- --------------------------------------------------------
 CREATE TABLE IF NOT EXISTS github.collection_progress (
     id               BIGSERIAL PRIMARY KEY,

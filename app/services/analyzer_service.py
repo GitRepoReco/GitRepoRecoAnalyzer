@@ -1,4 +1,4 @@
-"""Analyse d'une fenêtre de données face à la baseline : qualité, entrées, embeddings, émergence, recommandations."""
+"""Analysis of a data window against the baseline: quality, inputs, embeddings, emergence, recommendations."""
 import logging
 import time
 from datetime import timedelta
@@ -17,7 +17,7 @@ from drift.structure import Baseline, star_bins
 logger = logging.getLogger(__name__)
 DBConn = Any
 STATUS_RANK = {"info": 0, "ok": 0, "warning": 1, "alert": 2}
-WINDOW_CAP = 20000          # plafond mémoire pour la fenêtre complète (sous-échantillon aléatoire au-delà)
+WINDOW_CAP = 20000          # memory ceiling for the full window (random subsample beyond it)
 ENCODER_PROBE_SIZE = 500
 ENCODER_COS_THRESHOLD = 0.999
 
@@ -41,7 +41,7 @@ def _increase_status(delta: float, warn: float = 0.05, alert: float = 0.15) -> s
 
 
 # ----------------------------------------------------------------------------
-# Couche 1 : qualité du corpus et de l'encodage
+# Layer 1: quality of the corpus and of the encoding
 # ----------------------------------------------------------------------------
 
 def _quality_rows(conn: DBConn, baseline_quality: dict, axis: str, start, end) -> list[dict]:
@@ -54,10 +54,10 @@ def _quality_rows(conn: DBConn, baseline_quality: dict, axis: str, start, end) -
              _low_is_bad(q["embedding_coverage"], cfg.COVERAGE_WARN, cfg.COVERAGE_ALERT),
              {"missing": int(q["embeddings_missing"])}),
         _row("quality", "embeddings_stale_share", q["embeddings_stale_share"], "info",
-             {"note": "repos modifiés depuis leur dernier encodage"}),
+             {"note": "repos modified since their last encoding"}),
         _row("quality", "embeddings_other_model", q["embeddings_other_model"],
              "warning" if q["embeddings_other_model"] > 0 else "ok",
-             {"note": f"vecteurs dont model_name != {cfg.MODEL_NAME}, ignorés par l'analyseur"}),
+             {"note": f"vectors whose model_name != {cfg.MODEL_NAME}, ignored by the analyzer"}),
         _row("quality", "duplicate_text_share", q["duplicate_text_share"], "info"),
     ]
     for name in ("description_missing_share", "topics_missing_share", "readme_missing_share"):
@@ -74,12 +74,12 @@ def _quality_rows(conn: DBConn, baseline_quality: dict, axis: str, start, end) -
         status = "alert" if share > 0.5 else "warning" if share > 0.2 else "ok"
         rows.append(_row("quality", "window_unembedded_share", share, status,
                          {"unembedded": unembedded, "embedded": in_window,
-                          "note": "retard de l'encodeur : ces repos sont absents de la comparaison"}))
+                          "note": "encoder lag: these repos are absent from the comparison"}))
     return rows
 
 
 def _encoder_rows(conn: DBConn, baseline: Baseline, rng: np.random.Generator) -> list[dict]:
-    """Même texte (même text_hash) mais vecteur différent => l'encodeur a changé, ce n'est pas du drift des données."""
+    """Same text (same text_hash) but different vector => the encoder changed, this is not data drift."""
     n = len(baseline.eval)
     idx = rng.choice(n, size=min(ENCODER_PROBE_SIZE, n), replace=False)
     cur = queries.fetch_hashes_vectors(conn, [str(baseline.eval.ids[i]) for i in idx])
@@ -93,7 +93,7 @@ def _encoder_rows(conn: DBConn, baseline: Baseline, rng: np.random.Generator) ->
         cos.append(float(v @ baseline.eval.X[i]))
     if len(cos) < 20:
         return [_row("encoder", "same_text_checked", len(cos), "info",
-                     {"note": "trop peu de repos au texte inchangé pour tester la cohérence de l'encodeur"})]
+                     {"note": "too few repos with unchanged text to test the encoder's consistency"})]
     cos_arr = np.array(cos)
     changed = float(np.mean(cos_arr < ENCODER_COS_THRESHOLD))
     status = "alert" if changed > 0.05 else "ok"
@@ -101,13 +101,13 @@ def _encoder_rows(conn: DBConn, baseline: Baseline, rng: np.random.Generator) ->
         _row("encoder", "same_text_checked", len(cos), "info"),
         _row("encoder", "same_text_changed_share", changed, status,
              {"threshold_cos": ENCODER_COS_THRESHOLD,
-              "note": "part des repos au texte identique dont le vecteur a changé : modèle ou prétraitement modifié"}),
+              "note": "share of repos with identical text whose vector changed: model or preprocessing modified"}),
         _row("encoder", "same_text_mean_cosine", float(cos_arr.mean()), "info", {"min": float(cos_arr.min())}),
     ]
 
 
 # ----------------------------------------------------------------------------
-# Couche 4 : stabilité des recommandations sur des repos-sondes figés
+# Layer 4: stability of the recommendations on frozen probe repos
 # ----------------------------------------------------------------------------
 
 def _reco_rows(conn: DBConn, baseline: Baseline) -> list[dict]:
@@ -136,7 +136,7 @@ def _reco_rows(conn: DBConn, baseline: Baseline) -> list[dict]:
     return [
         _row("recommendation", "overlap_at_k", mean_ov, status,
              {"k": cfg.PROBE_K, "probes": len(overlaps), "least_stable": [n for _, n in worst[:5]],
-              "note": "part des voisins d'origine encore dans le top-k (baisse partielle normale : le corpus grandit)"}),
+              "note": "share of the original neighbors still in the top-k (a partial drop is normal: the corpus grows)"}),
         _row("recommendation", "topk_mean_similarity", float(np.mean(sims_now)), "info",
              {"baseline": float(np.mean(sims_then))}, null_mean=float(np.mean(sims_then))),
         _row("recommendation", "probes_missing", missing, "warning" if missing else "ok"),
@@ -144,7 +144,7 @@ def _reco_rows(conn: DBConn, baseline: Baseline) -> list[dict]:
 
 
 # ----------------------------------------------------------------------------
-# Couches 2 et 3 : comparaison de la fenêtre à la référence
+# Layers 2 and 3: comparison of the window to the reference
 # ----------------------------------------------------------------------------
 
 def _cluster_shift_details(baseline: Baseline, window, top: int = 5) -> dict:
@@ -168,7 +168,7 @@ def _compare_distribution(baseline: Baseline, window, rng: np.random.Generator) 
     n = int(min(len(window), cfg.EVAL_SIZE, len(ref) // 2))
     info["n_compared"] = n
 
-    # --- (1) comparaison brute : fenêtre vs référence, loi nulle par paires disjointes de la référence ---
+    # --- (1) raw comparison: window vs reference, null distribution from disjoint pairs of the reference ---
     all_metrics = {**INPUT_METRICS, **EMBEDDING_METRICS}
     null = null_distribution(ref, baseline, all_metrics, cfg.NULL_REPS, rng, n=n)
     win_sub = window.take(rng.choice(len(window), size=n, replace=False))
@@ -179,12 +179,12 @@ def _compare_distribution(baseline: Baseline, window, rng: np.random.Generator) 
         details = _cluster_shift_details(baseline, win_sub) if name == "cluster_js" else None
         rows.append(_graded_row(scope, name, g, details))
 
-    # --- (2) comparaison à popularité égale (stars) : écarte l'effet de sélection du collecteur ---
+    # --- (2) comparison at equal popularity (stars): removes the collector's selection effect ---
     plan = plan_matching(rng, window, ref, cfg.MIN_WINDOW_SIZE, cfg.EVAL_SIZE)
     info["stars_matched"] = plan is not None
     if plan is None:
         rows.append(_row("embeddings_matched", "skipped", None, "info",
-                         {"note": "support insuffisant dans la référence pour apparier les tranches de stars"}))
+                         {"note": "insufficient support in the reference to match the stars bins"}))
         return rows, info
     pick, counts, unmatched = plan
     win_m = window.take(pick)
@@ -204,46 +204,46 @@ def _interpret(rows: list[dict], info: dict) -> list[str]:
     bad = lambda s: s in ("warning", "alert")
     notes = []
     if bad(st.get(("encoder", "same_text_changed_share"), "ok")):
-        notes.append("Encodeur modifié : des textes identiques donnent des vecteurs différents. "
-                     "Le reste des résultats n'est pas interprétable en termes de dérive des données ; rebâtir la baseline.")
+        notes.append("Encoder modified: identical texts give different vectors. "
+                     "The rest of the results cannot be interpreted as data drift; rebuild the baseline.")
     emb_raw = any(bad(st.get(("embeddings", m), "ok")) for m in ("mmd2", "c2st_auc", "frechet", "cluster_js"))
     emb_matched = any(bad(st.get(("embeddings_matched", m), "ok")) for m in ("mmd2", "c2st_auc", "frechet", "cluster_js"))
     if emb_raw and info.get("stars_matched") and not emb_matched:
-        notes.append("Les embeddings diffèrent de la référence, mais plus à popularité (stars) égale : "
-                     "effet probable du mélange de popularité lié au collecteur, pas d'un changement de contenu.")
+        notes.append("The embeddings differ from the reference, but no longer at equal popularity (stars): "
+                     "probably an effect of the collector's popularity mix, not of a change in content.")
     elif emb_raw and emb_matched:
-        notes.append("Dérive des embeddings confirmée à popularité égale : le contenu des repos change.")
+        notes.append("Embedding drift confirmed at equal popularity: the content of the repos is changing.")
     if bad(st.get(("novelty", "emerging_clusters"), "ok")):
-        notes.append("Un groupe dense de repos hors référence apparaît : nouveau sujet émergent (voir le détail).")
+        notes.append("A dense group of out-of-reference repos appears: a new emerging topic (see the detail).")
     if any(bad(st.get(("inputs", m), "ok")) for m in INPUT_METRICS):
-        notes.append("Les entrées brutes (langages, stars, longueur des READMEs...) ont changé.")
+        notes.append("The raw inputs (languages, stars, README length...) have changed.")
     if bad(st.get(("recommendation", "overlap_at_k"), "ok")):
-        notes.append("Les recommandations des repos-sondes ont sensiblement bougé par rapport à la baseline.")
+        notes.append("The recommendations of the probe repos have moved noticeably compared with the baseline.")
     if bad(st.get(("quality", "embedding_coverage"), "ok")) or bad(st.get(("quality", "window_unembedded_share"), "ok")):
-        notes.append("Problème de couverture : des repos n'ont pas (encore) d'embedding (retard ou panne de l'encodeur).")
+        notes.append("Coverage problem: some repos have no embedding (yet) (encoder lag or outage).")
     return notes
 
 
 # ----------------------------------------------------------------------------
-# Orchestration d'un run
+# Orchestration of a run
 # ----------------------------------------------------------------------------
 
 def run_analysis(conn: DBConn, baseline: Baseline, info: dict, trigger: str = "scheduled") -> int:
     if info["model_name"] != cfg.MODEL_NAME:
         raise RuntimeError(
-            f"La baseline a été apprise avec {info['model_name']} mais MODEL_NAME={cfg.MODEL_NAME} : "
-            "reconstruire la baseline (python main.py baseline)."
+            f"The baseline was learned with {info['model_name']} but MODEL_NAME={cfg.MODEL_NAME}: "
+            "rebuild the baseline (python main.py baseline)."
         )
     t0 = time.time()
     axis = cfg.WINDOW_AXIS
     if axis == "first_seen":
-        added = queries.sync_seen(conn, initial=False)      # date d'arrivée = ce relevé
-        logger.info("%d nouveaux repos encodés relevés avant l'analyse.", added)
+        added = queries.sync_seen(conn, initial=False)      # arrival date = this scan
+        logger.info("%d newly encoded repos recorded before the analysis.", added)
     end = queries.db_now(conn)
     start = end - timedelta(days=cfg.WINDOW_DAYS)
     conn.commit()
     run_id = results.create_run(conn, baseline.id, trigger, axis, start, end)
-    logger.info("Run #%d : fenêtre %s [%s -> %s], baseline #%d.", run_id, axis, start, end, baseline.id)
+    logger.info("Run #%d: window %s [%s -> %s], baseline #%d.", run_id, axis, start, end, baseline.id)
     rng = np.random.default_rng(cfg.RANDOM_SEED + run_id)
 
     try:
@@ -252,7 +252,7 @@ def run_analysis(conn: DBConn, baseline: Baseline, info: dict, trigger: str = "s
         rows += _encoder_rows(conn, baseline, rng)
         rows += _reco_rows(conn, baseline)
 
-        # Les repos de la baseline sont "déjà connus" : ils ne comptent pas comme nouveaux
+        # The baseline repos are "already known": they do not count as new
         known = baseline.all_ids
         window_ids = [i for i in queries.fetch_window_ids(conn, axis, start, end) if i not in known]
         conn.commit()
@@ -265,9 +265,9 @@ def run_analysis(conn: DBConn, baseline: Baseline, info: dict, trigger: str = "s
         if n_window < cfg.MIN_WINDOW_SIZE:
             status = "skipped"
             summary["distribution_checked"] = False
-            summary["reason"] = (f"{n_window} nouveaux repos encodés dans la fenêtre : minimum {cfg.MIN_WINDOW_SIZE} "
-                                 "(MIN_WINDOW_SIZE). Comparaison de distributions ignorée ; qualité, encodeur et "
-                                 "recommandations restent évalués.")
+            summary["reason"] = (f"{n_window} newly encoded repos in the window: minimum {cfg.MIN_WINDOW_SIZE} "
+                                 "(MIN_WINDOW_SIZE). Distribution comparison skipped; quality, encoder and "
+                                 "recommendations are still evaluated.")
         else:
             if n_window > WINDOW_CAP:
                 window_ids = [window_ids[i] for i in rng.choice(n_window, size=WINDOW_CAP, replace=False)]

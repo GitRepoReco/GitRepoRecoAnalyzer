@@ -1,6 +1,6 @@
 -- ========================================================
 -- 02_schema_monitoring.sql
--- Schéma et tables pour le monitoring des API et quotas
+-- Schema and tables for API and quota monitoring
 -- ========================================================
 
 CREATE SCHEMA IF NOT EXISTS monitoring;

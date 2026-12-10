@@ -1,4 +1,4 @@
-"""Tests unitaires du coeur statistique (aucune base de données requise)."""
+"""Unit tests of the statistical core (no database required)."""
 import numpy as np
 import pytest
 
@@ -45,8 +45,8 @@ def world():
 def test_baseline_split_and_threshold(world):
     _, b = world
     assert len(b.fit_ids) == 2000 and len(b.eval) == 2000
-    assert not set(b.fit_ids) & set(b.eval.ids), "fit et eval doivent être disjoints"
-    # par construction, ~1 % de l'échantillon d'évaluation dépasse le seuil de nouveauté
+    assert not set(b.fit_ids) & set(b.eval.ids), "fit and eval must be disjoint"
+    # by construction, ~1% of the evaluation sample exceeds the novelty threshold
     assert abs(np.mean(b.eval.nn_dist > b.novelty_threshold) - 0.01) < 0.005
 
 
@@ -73,7 +73,7 @@ def test_same_distribution_is_not_flagged(world):
 
 def test_shifted_distribution_is_flagged(world):
     topics, b = world
-    w = np.ones(len(topics)); w[:3] = 8; w /= w.sum()           # certains sujets deviennent dominants
+    w = np.ones(len(topics)); w[:3] = 8; w /= w.sum()           # some topics become dominant
     ids, X, feats = make_data(800, 6, topics, weights=w)
     win = b.make_sample(ids, X, feats)
     rng = np.random.default_rng(0)
@@ -90,7 +90,7 @@ def test_emerging_cluster_is_found_with_full_extent(world):
     win = b.make_sample(ids, X, feats)
     res = find_emerging_clusters(win, b, min_points=50, min_cluster_size=15)
     assert res["analyzed"] and len(res["clusters"]) >= 1
-    assert res["clusters"][0]["size"] >= 0.8 * 120            # ~120 repos injectés : le groupe est retrouvé en entier
+    assert res["clusters"][0]["size"] >= 0.8 * 120            # ~120 injected repos: the group is found in full
 
 
 def test_no_emerging_cluster_without_new_topic(world):
@@ -102,14 +102,14 @@ def test_no_emerging_cluster_without_new_topic(world):
 
 def test_grade_requires_leaving_the_null_range():
     null = np.array([0.10, 0.11, 0.12, 0.10, 0.11])
-    assert grade(0.115, null).status == "ok"                   # dans la plage observée sous H0 : jamais d'alerte
+    assert grade(0.115, null).status == "ok"                   # within the range observed under H0: never an alert
     assert grade(0.5, null).status == "alert"
 
 
 def test_plan_matching_balances_star_tiers(world):
     topics, b = world
     ids, X, feats = make_data(600, 9, topics)
-    feats["stars"] = np.full(600, 150.0)                        # tout dans une seule tranche de stars
+    feats["stars"] = np.full(600, 150.0)                        # everything in a single stars bin
     win = b.make_sample(ids, X, feats)
     plan = plan_matching(np.random.default_rng(0), win, b.eval, min_size=100, max_size=500)
     assert plan is not None

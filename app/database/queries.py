@@ -1,4 +1,4 @@
-"""Accès aux données : toutes les requêtes SQL de lecture sur github.* et la table d'embeddings."""
+"""Data access: all the read SQL queries on github.* and the embeddings table."""
 from datetime import datetime
 from typing import Any
 
@@ -11,15 +11,15 @@ BATCH = 2000
 
 
 def _as_np(vec: Any) -> np.ndarray:
-    """Vecteur pgvector -> numpy float32 (selon la version du client, register_vector renvoie un ndarray ou un Vector)."""
+    """pgvector vector -> numpy float32 (depending on the client version, register_vector returns an ndarray or a Vector)."""
     if hasattr(vec, "to_numpy"):
         vec = vec.to_numpy()
     return np.asarray(vec, dtype=np.float32)
 
-# Colonne de github.repositories (r) pour l'axe "created_at" ; l'axe "first_seen" passe par analyzer.seen
+# Column of github.repositories (r) for the "created_at" axis; the "first_seen" axis goes through analyzer.seen
 _AXIS_COLUMN = {"created_at": "r.created_at"}
 
-# Dernier README d'un repo (même définition que l'encodeur : le plus récemment collecté)
+# Latest README of a repo (same definition as the encoder: the most recently collected)
 _LATEST_README = """
 LEFT JOIN LATERAL (
     SELECT m.collected_at, m.content
@@ -32,7 +32,7 @@ LEFT JOIN LATERAL (
 
 
 def db_now(conn: DBConn) -> datetime:
-    """Heure du serveur PostgreSQL (timezone-aware) : référence unique pour les fenêtres."""
+    """PostgreSQL server time (timezone-aware): single reference for the windows."""
     with conn.cursor() as cur:
         cur.execute("SELECT now()")
         return cur.fetchone()[0]
@@ -45,7 +45,7 @@ def fetch_embedded_ids(conn: DBConn) -> list[str]:
 
 
 def fetch_window_ids(conn: DBConn, axis: str, start: datetime, end: datetime) -> list[str]:
-    """Repos ayant un embedding et appartenant à la fenêtre [start, end[ selon l'axe choisi."""
+    """Repos having an embedding and belonging to the window [start, end[ according to the chosen axis."""
     with conn.cursor() as cur:
         if axis == "first_seen":
             cur.execute(
@@ -72,7 +72,7 @@ def fetch_window_ids(conn: DBConn, axis: str, start: datetime, end: datetime) ->
 
 
 def count_unembedded_in_window(conn: DBConn, axis: str, start: datetime, end: datetime) -> int | None:
-    """Repos de la fenêtre pas (encore) encodés. Non défini pour l'axe first_seen (un repo y entre en étant encodé)."""
+    """Window repos not (yet) encoded. Undefined for the first_seen axis (a repo enters it by being encoded)."""
     if axis not in _AXIS_COLUMN:
         return None
     column = _AXIS_COLUMN[axis]
@@ -96,15 +96,15 @@ def count_repositories(conn: DBConn) -> int:
 
 
 def sync_seen(conn: DBConn, initial: bool) -> int:
-    """Enregistre dans analyzer.seen les repos encodés qu'on n'avait jamais vus (date = maintenant).
+    """Records in analyzer.seen the encoded repos never seen before (date = now).
 
-    `initial=True` (création d'une baseline) : ils font partie de l'état de référence, jamais comptés comme "nouveaux".
-    Cela vaut AUSSI pour les repos déjà enregistrés comme nouveaux sous une baseline précédente : la nouvelle baseline
-    est une photographie de tout ce qui est encodé à cet instant, donc plus rien n'est "nouveau" tant que rien n'arrive.
-    (Sinon, les arrivées des jours précédents resteraient dans la fenêtre face à une référence qui ne leur ressemble pas,
-    et la première analyse suivant une baseline signalerait une dérive qui n'en est pas une.)
-    Une seule écriture sur nos propres tables ; la table d'embeddings n'est que lue.
-    Renvoie le nombre de repos ajoutés."""
+    `initial=True` (baseline creation): they are part of the reference state, never counted as "new".
+    This ALSO applies to repos already recorded as new under a previous baseline: the new baseline
+    is a snapshot of everything encoded at that instant, so nothing is "new" as long as nothing arrives.
+    (Otherwise, the arrivals of previous days would stay in the window against a reference that does not resemble them,
+    and the first analysis after a baseline would report a drift that is not one.)
+    A single write on our own tables; the embeddings table is only read.
+    Returns the number of repos added."""
     with conn.cursor() as cur:
         cur.execute(
             f"""
@@ -125,7 +125,7 @@ def sync_seen(conn: DBConn, initial: bool) -> int:
 
 
 def fetch_vectors(conn: DBConn, ids: list[str]) -> tuple[list[str], np.ndarray]:
-    """Vecteurs des ids demandés (ordre conservé, ids sans vecteur écartés)."""
+    """Vectors of the requested ids (order kept, ids without a vector dropped)."""
     found: dict[str, np.ndarray] = {}
     with conn.cursor() as cur:
         for i in range(0, len(ids), BATCH):
@@ -143,7 +143,7 @@ def fetch_vectors(conn: DBConn, ids: list[str]) -> tuple[list[str], np.ndarray]:
 
 
 def fetch_features(conn: DBConn, ids: list[str]) -> dict[str, np.ndarray]:
-    """Caractéristiques d'entrée des repos (alignées sur `ids`) pour le drift des entrées et l'interprétation."""
+    """Input features of the repos (aligned on `ids`) for input drift and interpretation."""
     rows: dict[str, tuple] = {}
     with conn.cursor() as cur:
         for i in range(0, len(ids), BATCH):
@@ -188,7 +188,7 @@ def fetch_features(conn: DBConn, ids: list[str]) -> dict[str, np.ndarray]:
 
 
 def fetch_viz_attrs(conn: DBConn, ids: list[str]) -> dict[str, tuple]:
-    """Attributs légers pour l'affichage (nom, stars, langage, année), SANS joindre les READMEs : (full_name, stars, language, year)."""
+    """Light attributes for display (name, stars, language, year), WITHOUT joining the READMEs: (full_name, stars, language, year)."""
     out: dict[str, tuple] = {}
     with conn.cursor() as cur:
         for i in range(0, len(ids), BATCH):
@@ -204,7 +204,7 @@ def fetch_viz_attrs(conn: DBConn, ids: list[str]) -> dict[str, tuple]:
 
 
 def fetch_label_text(conn: DBConn, ids: list[str], readme_chars: int) -> dict[str, tuple]:
-    """Texte court pour nommer les clusters : (full_name, topics, description, début du README, langage)."""
+    """Short text to name the clusters: (full_name, topics, description, beginning of the README, language)."""
     out: dict[str, tuple] = {}
     readme_sql = (f"{_LATEST_README}" if readme_chars > 0 else "")
     readme_col = "left(rd.content, %s)" if readme_chars > 0 else "NULL"
@@ -223,7 +223,7 @@ def fetch_label_text(conn: DBConn, ids: list[str], readme_chars: int) -> dict[st
 
 
 def knn(conn: DBConn, vector: np.ndarray, k: int, exclude_id: str) -> list[tuple[str, float]]:
-    """k plus proches voisins (similarité cosinus) d'un vecteur, hors le repo lui-même."""
+    """k nearest neighbors (cosine similarity) of a vector, excluding the repo itself."""
     with conn.cursor() as cur:
         cur.execute(
             f"""
@@ -249,7 +249,7 @@ def fetch_vector(conn: DBConn, repo_id: str) -> np.ndarray | None:
 
 
 def corpus_quality(conn: DBConn) -> dict[str, float]:
-    """Compteurs globaux de qualité du corpus et de l'encodage."""
+    """Global quality counters of the corpus and the encoding."""
     with conn.cursor() as cur:
         cur.execute(
             f"""
@@ -292,7 +292,7 @@ def corpus_quality(conn: DBConn) -> dict[str, float]:
 
 
 def fetch_hashes_vectors(conn: DBConn, ids: list[str]) -> dict[str, tuple[str, np.ndarray]]:
-    """{repository_id: (text_hash, vecteur courant)} : sert à détecter un changement d'encodeur."""
+    """{repository_id: (text_hash, current vector)}: used to detect an encoder change."""
     out: dict[str, tuple[str, np.ndarray]] = {}
     with conn.cursor() as cur:
         for i in range(0, len(ids), BATCH):

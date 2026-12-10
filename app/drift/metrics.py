@@ -1,6 +1,6 @@
-"""Métriques de dérive. Chaque métrique prend deux échantillons de même taille (A = référence, B = actuel)
-et la baseline (PCA, clusters, seuil de nouveauté...), et renvoie un nombre : plus il est grand, plus les deux
-échantillons diffèrent. Elles sont calibrées par drift/calibration.py."""
+"""Drift metrics. Each metric takes two samples of the same size (A = reference, B = current)
+and the baseline (PCA, clusters, novelty threshold...), and returns a number: the larger it is, the more the two
+samples differ. They are calibrated by drift/calibration.py."""
 from typing import Callable
 
 import numpy as np
@@ -14,19 +14,19 @@ from drift.sample import Sample
 from drift.structure import Baseline
 
 MetricFn = Callable[[Sample, Sample, Baseline], float]
-SMOOTHING = 0.5  # lissage additif des histogrammes (évite les divisions par zéro dans la JS)
+SMOOTHING = 0.5  # additive smoothing of the histograms (avoids divisions by zero in the JS)
 
 
 def _js(counts_a: np.ndarray, counts_b: np.ndarray) -> float:
-    """Divergence de Jensen-Shannon (base 2, bornée dans [0, 1]) entre deux histogrammes."""
+    """Jensen-Shannon divergence (base 2, bounded in [0, 1]) between two histograms."""
     p = counts_a + SMOOTHING
     q = counts_b + SMOOTHING
     return float(jensenshannon(p / p.sum(), q / q.sum(), base=2) ** 2)
 
 
 def _psi(counts_a: np.ndarray, counts_b: np.ndarray) -> float:
-    """Population Stability Index entre deux histogrammes : somme((q - p) * ln(q / p)), p = référence, q = actuel.
-    0 = identiques ; repères usuels du scoring : < 0,1 stable, 0,1-0,25 modéré, > 0,25 fort."""
+    """Population Stability Index between two histograms: sum((q - p) * ln(q / p)), p = reference, q = current.
+    0 = identical; usual scoring benchmarks: < 0.1 stable, 0.1-0.25 moderate, > 0.25 strong."""
     p = counts_a + SMOOTHING
     q = counts_b + SMOOTHING
     p, q = p / p.sum(), q / q.sum()
@@ -38,14 +38,14 @@ def _psi(counts_a: np.ndarray, counts_b: np.ndarray) -> float:
 # ----------------------------------------------------------------------------
 
 def centroid_shift(a: Sample, b: Sample, ctx: Baseline) -> float:
-    """1 - cos(moyenne A, moyenne B) : déplacement global du centre de gravité."""
+    """1 - cos(mean A, mean B): overall displacement of the center of gravity."""
     ma, mb = a.X.mean(axis=0), b.X.mean(axis=0)
     return float(1.0 - ma @ mb / max(np.linalg.norm(ma) * np.linalg.norm(mb), 1e-12))
 
 
 def frechet(a: Sample, b: Sample, ctx: Baseline) -> float:
-    """Distance de Fréchet (Wasserstein-2 entre gaussiennes ajustées) dans l'espace PCA :
-    ||mu_a - mu_b||² + Tr(Sa + Sb - 2 (Sa Sb)^(1/2)). Tr((Sa Sb)^(1/2)) = somme des racines des valeurs propres de Sa Sb."""
+    """Fréchet distance (Wasserstein-2 between fitted Gaussians) in the PCA space:
+    ||mu_a - mu_b||² + Tr(Sa + Sb - 2 (Sa Sb)^(1/2)). Tr((Sa Sb)^(1/2)) = sum of the roots of the eigenvalues of Sa Sb."""
     mu_a, mu_b = a.Z.mean(axis=0), b.Z.mean(axis=0)
     sa, sb = np.cov(a.Z, rowvar=False), np.cov(b.Z, rowvar=False)
     eig = np.linalg.eigvals(sa @ sb)
@@ -54,7 +54,7 @@ def frechet(a: Sample, b: Sample, ctx: Baseline) -> float:
 
 
 def mmd2(a: Sample, b: Sample, ctx: Baseline) -> float:
-    """MMD² non biaisé, noyau RBF sur les vecteurs unitaires (distance² = 2 - 2cos)."""
+    """Unbiased MMD², RBF kernel on unit vectors (distance² = 2 - 2cos)."""
     def gram(x: np.ndarray, y: np.ndarray) -> np.ndarray:
         return np.exp(-ctx.gamma * np.clip(2.0 - 2.0 * (x @ y.T), 0.0, None))
 
@@ -66,8 +66,8 @@ def mmd2(a: Sample, b: Sample, ctx: Baseline) -> float:
 
 
 def c2st_auc(a: Sample, b: Sample, ctx: Baseline) -> float:
-    """Test de classifieur : AUC (validation croisée 5 plis) d'une régression logistique qui doit
-    distinguer A de B dans l'espace PCA normalisé. 0.5 = indiscernables ; 1.0 = totalement séparables."""
+    """Classifier test: AUC (5-fold cross-validation) of a logistic regression that must
+    distinguish A from B in the normalized PCA space. 0.5 = indistinguishable; 1.0 = fully separable."""
     scale = np.sqrt(np.maximum(ctx.pca_var, 1e-12))
     x = np.vstack([a.Z, b.Z]) / scale
     y = np.r_[np.zeros(len(a)), np.ones(len(b))]
@@ -78,19 +78,19 @@ def c2st_auc(a: Sample, b: Sample, ctx: Baseline) -> float:
 
 
 def cluster_js(a: Sample, b: Sample, ctx: Baseline) -> float:
-    """JS entre la répartition de A et de B sur les clusters de référence."""
+    """JS between the distribution of A and B over the reference clusters."""
     k = len(ctx.centroids)
     return _js(np.bincount(a.cluster, minlength=k).astype(float), np.bincount(b.cluster, minlength=k).astype(float))
 
 
 def novelty_rate(a: Sample, b: Sample, ctx: Baseline) -> float:
-    """Part des points de B plus loin de leur centroïde que le percentile de référence (attendu : ~1 %)."""
+    """Share of B's points farther from their centroid than the reference percentile (expected: ~1%)."""
     return float(np.mean(b.nn_dist > ctx.novelty_threshold))
 
 
 def sliced_w1(a: Sample, b: Sample, ctx: Baseline) -> float:
-    """Wasserstein-1 (distance du « terrassier ») moyennée sur les axes PCA, chaque axe étant exprimé en écarts-types de A :
-    de combien, en moyenne, faut-il déplacer la distribution de A sur chaque axe pour obtenir celle de B."""
+    """Wasserstein-1 ("earth mover's" distance) averaged over the PCA axes, each axis being expressed in standard deviations of A:
+    by how much, on average, the distribution of A must be moved on each axis to obtain that of B."""
     sd = np.maximum(a.Z.std(axis=0), 1e-12)
     return float(np.mean([wasserstein_distance(a.Z[:, j], b.Z[:, j]) / sd[j] for j in range(a.Z.shape[1])]))
 
@@ -107,7 +107,7 @@ EMBEDDING_METRICS: dict[str, MetricFn] = {
 
 
 # ----------------------------------------------------------------------------
-# Entrées brutes (couche 2)
+# Raw inputs (layer 2)
 # ----------------------------------------------------------------------------
 
 def _ks(feature: str) -> MetricFn:
@@ -117,7 +117,7 @@ def _ks(feature: str) -> MetricFn:
 
 
 def _psi_num(feature: str, bins: int = 10) -> MetricFn:
-    """PSI sur une variable numérique : tranches = déciles de la référence (A)."""
+    """PSI on a numeric variable: bins = deciles of the reference (A)."""
     def fn(a: Sample, b: Sample, ctx: Baseline) -> float:
         xa, xb = np.asarray(a.feats[feature], dtype=float), np.asarray(b.feats[feature], dtype=float)
         edges = np.unique(np.quantile(xa, np.linspace(0, 1, bins + 1)[1:-1]))
@@ -129,7 +129,7 @@ def _psi_num(feature: str, bins: int = 10) -> MetricFn:
 
 
 def _w1(feature: str, log: bool) -> MetricFn:
-    """Wasserstein-1 sur une variable numérique (en log1p pour les grandeurs à queue lourde : stars, longueurs)."""
+    """Wasserstein-1 on a numeric variable (in log1p for heavy-tailed quantities: stars, lengths)."""
     def fn(a: Sample, b: Sample, ctx: Baseline) -> float:
         xa, xb = np.asarray(a.feats[feature], dtype=float), np.asarray(b.feats[feature], dtype=float)
         if log:
@@ -139,8 +139,8 @@ def _w1(feature: str, log: bool) -> MetricFn:
 
 
 def _hist_metric(feature: str, vocab_of: Callable[[Baseline], list], cast: Callable, dist: Callable) -> MetricFn:
-    """Distance (JS ou PSI) entre les histogrammes d'une variable catégorielle, sur le vocabulaire de la baseline
-    (+ une case « autres »)."""
+    """Distance (JS or PSI) between the histograms of a categorical variable, over the baseline's vocabulary
+    (+ an "other" bin)."""
     def fn(a: Sample, b: Sample, ctx: Baseline) -> float:
         vocab = {v: i for i, v in enumerate(vocab_of(ctx))}
         other = len(vocab)
@@ -164,7 +164,7 @@ INPUT_METRICS: dict[str, MetricFn] = {
     "ks_n_topics": _ks("n_topics"),
     "js_language": _hist_js("language", lambda c: c.language_vocab, str),
     "js_created_year": _hist_js("created_year", lambda c: c.year_vocab, int),
-    # PSI (indice de stabilité de population) et Wasserstein-1, en complément des KS / JS
+    # PSI (population stability index) and Wasserstein-1, in addition to KS / JS
     "psi_stars": _psi_num("stars"),
     "psi_readme_len": _psi_num("readme_len"),
     "psi_desc_len": _psi_num("desc_len"),

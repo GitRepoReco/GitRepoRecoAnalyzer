@@ -1,4 +1,4 @@
-"""Requêtes de lecture des résultats pour l'API (jamais la colonne `artifacts`, qui est un gros binaire)."""
+"""Read queries of the results for the API (never the `artifacts` column, which is a large binary)."""
 import math
 from datetime import datetime, timedelta
 from decimal import Decimal
@@ -11,7 +11,7 @@ FINISHED = ("completed", "skipped", "failed")
 
 
 def clean(value: Any) -> Any:
-    """Rend une valeur sérialisable en JSON strict (NaN/inf -> None, Decimal -> float, dates -> ISO 8601)."""
+    """Makes a value serializable as strict JSON (NaN/inf -> None, Decimal -> float, dates -> ISO 8601)."""
     if isinstance(value, float):
         return value if math.isfinite(value) else None
     if isinstance(value, Decimal):
@@ -53,7 +53,7 @@ def run_metrics(conn: DBConn, run_id: int) -> list[dict]:
 
 
 def get_run(conn: DBConn, run_id: int | None = None) -> dict | None:
-    """Un run (le dernier terminé si run_id est None) avec ses métriques."""
+    """A run (the latest finished one if run_id is None) with its metrics."""
     if run_id is None:
         rows = _rows(
             conn,
@@ -118,11 +118,11 @@ def seen_stats(conn: DBConn) -> dict:
 
 
 def reap_stale_runs(conn: DBConn) -> int:
-    """Au démarrage aucun calcul ne tourne : les runs restés 'running' (conteneur redémarré) sont clos en échec."""
+    """At startup no computation is running: runs left as 'running' (container restarted) are closed as failed."""
     with conn.cursor() as cur:
         cur.execute(
             "UPDATE analyzer.runs SET status = 'failed', finished_at = now(), "
-            "error = 'Interrompu (redémarrage du service)' WHERE status = 'running'"
+            "error = 'Interrupted (service restart)' WHERE status = 'running'"
         )
         n = cur.rowcount
     conn.commit()

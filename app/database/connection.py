@@ -15,12 +15,12 @@ from config import (
 
 
 def get_connection(purpose: str = "job") -> psycopg2.extensions.connection:
-    """Connexion PostgreSQL avec le type pgvector enregistré (vector <-> numpy.ndarray).
+    """PostgreSQL connection with the pgvector type registered (vector <-> numpy.ndarray).
 
-    La base est partagée avec le collecteur, l'encodeur et l'API : chaque connexion porte des garde-fous côté serveur
-    (statement_timeout, lock_timeout, idle_in_transaction_session_timeout) pour qu'une requête de l'analyseur ne
-    puisse jamais bloquer ni retenir les autres services. `purpose="api"` : timeout court (routes HTTP) ;
-    `purpose="job"` : timeout long (analyses). Le mot de passe n'est jamais écrit dans les logs.
+    The database is shared with the collector, the encoder and the API: each connection carries server-side safeguards
+    (statement_timeout, lock_timeout, idle_in_transaction_session_timeout) so that an analyzer query can
+    never block or hold up the other services. `purpose="api"`: short timeout (HTTP routes);
+    `purpose="job"`: long timeout (analyses). The password is never written to the logs.
     """
     statement_ms = DB_API_STATEMENT_TIMEOUT_MS if purpose == "api" else DB_STATEMENT_TIMEOUT_MS
     conn = psycopg2.connect(
@@ -34,6 +34,6 @@ def get_connection(purpose: str = "job") -> psycopg2.extensions.connection:
         options=(f"-c statement_timeout={statement_ms} -c lock_timeout={DB_LOCK_TIMEOUT_MS} "
                  f"-c idle_in_transaction_session_timeout={max(statement_ms, 60_000)}"),
     )
-    if purpose == "job":          # les routes de l'API ne manipulent pas de vecteurs
+    if purpose == "job":          # the API routes do not handle vectors
         register_vector(conn)
     return conn

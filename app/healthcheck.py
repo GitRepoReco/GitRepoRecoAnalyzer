@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Healthcheck Docker : GET /health doit répondre 200 (service vivant ET base joignable).
+"""Docker healthcheck: GET /health must answer 200 (service alive AND database reachable).
 
-Une base pas encore prête pour l'analyse (table d'embeddings absente...) n'est pas une panne : /health répond 200 et
-l'état détaillé est dans /status. Le conteneur n'est donc pas redémarré pour ça."""
+A database not yet ready for analysis (embeddings table missing...) is not an outage: /health answers 200 and
+the detailed state is in /status. The container is therefore not restarted for that."""
 import sys
 import urllib.error
 import urllib.request

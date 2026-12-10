@@ -1,18 +1,18 @@
 -- ========================================================
 -- 05_schema_profiles.sql
--- Schéma "profiles" : profils GitHub saisis par un administrateur (champ « profil » du site).
--- Le collecteur récupère les repos aimés / suivis / possédés par le compte et les écrit dans
--- github.repositories + github.readmes (l'encodeur les vectorise ensuite comme les autres) ;
--- ce schéma ne garde que la file de demandes et le lien profil -> repos.
--- Schéma DÉDIÉ : aucune table existante n'est modifiée. Idempotent (exécuté à chaque démarrage de gitreporeco-setup).
--- Droits (voir init-users/) : analyzer = lecture + création de demandes ; collector = lecture/écriture ;
--- reader = lecture seule.
+-- Schema "profiles": GitHub profiles entered by an administrator (the website's "profile" field).
+-- The collector fetches the repos liked / followed / owned by the account and writes them to
+-- github.repositories + github.readmes (the encoder then vectorizes them like the others);
+-- this schema only keeps the request queue and the profile -> repos link.
+-- DEDICATED schema: no existing table is modified. Idempotent (run at each start of gitreporeco-setup).
+-- Privileges (see init-users/): analyzer = read + request creation; collector = read/write;
+-- reader = read-only.
 -- ========================================================
 
 CREATE SCHEMA IF NOT EXISTS profiles;
 
 -- --------------------------------------------------------
--- profiles.requests — file de demandes (une ligne par synchronisation d'un profil)
+-- profiles.requests — request queue (one row per profile synchronization)
 -- --------------------------------------------------------
 CREATE TABLE IF NOT EXISTS profiles.requests (
     id            BIGSERIAL PRIMARY KEY,
@@ -29,14 +29,14 @@ CREATE TABLE IF NOT EXISTS profiles.requests (
     message       TEXT
 );
 
--- Une seule demande active (pending/running) par login : pas de doublon si on clique deux fois
+-- Only one active request (pending/running) per login: no duplicate if clicked twice
 CREATE UNIQUE INDEX IF NOT EXISTS idx_profiles_requests_single_active
     ON profiles.requests (login) WHERE status IN ('pending', 'running');
 CREATE INDEX IF NOT EXISTS idx_profiles_requests_status ON profiles.requests (status, requested_at);
 CREATE INDEX IF NOT EXISTS idx_profiles_requests_login  ON profiles.requests (login, requested_at DESC);
 
 -- --------------------------------------------------------
--- profiles.profiles — un profil GitHub déjà synchronisé (login en minuscules)
+-- profiles.profiles — an already synchronized GitHub profile (lowercase login)
 -- --------------------------------------------------------
 CREATE TABLE IF NOT EXISTS profiles.profiles (
     login        VARCHAR(39) PRIMARY KEY
@@ -49,8 +49,8 @@ CREATE TABLE IF NOT EXISTS profiles.profiles (
 );
 
 -- --------------------------------------------------------
--- profiles.profile_repos — repos liés à un profil (matrice utilisateur x repo pour le collaborative filtering)
--- relation : starred = mis en favori, owned = possédé, watching = suivi (notifications)
+-- profiles.profile_repos — repos linked to a profile (user x repo matrix for collaborative filtering)
+-- relation: starred = bookmarked, owned = owned, watching = followed (notifications)
 -- --------------------------------------------------------
 CREATE TABLE IF NOT EXISTS profiles.profile_repos (
     login          VARCHAR(39) NOT NULL REFERENCES profiles.profiles(login) ON DELETE CASCADE,
@@ -60,5 +60,5 @@ CREATE TABLE IF NOT EXISTS profiles.profile_repos (
     PRIMARY KEY (login, repository_id, relation)
 );
 
--- « Qui a aimé ce repo ? » (collaborative filtering)
+-- "Who liked this repo?" (collaborative filtering)
 CREATE INDEX IF NOT EXISTS idx_profiles_profile_repos_repo ON profiles.profile_repos (repository_id);

@@ -1,5 +1,5 @@
-"""Exécution des traitements lourds (analyse, baseline) en arrière-plan : un seul à la fois, quel que soit le déclencheur
-(planificateur ou requête HTTP). Le service doit tourner avec UN SEUL worker uvicorn (le verrou est en mémoire)."""
+"""Execution of heavy tasks (analysis, baseline) in the background: only one at a time, whatever the trigger
+(scheduler or HTTP request). The service must run with A SINGLE uvicorn worker (the lock is in memory)."""
 import logging
 import threading
 import time
@@ -79,12 +79,12 @@ def _execute(job: dict, fn: Callable[[Any, dict], None]) -> None:
             job["status"] = "completed"
     except InsufficientData as exc:
         job["status"], job["message"] = "refused", str(exc)
-        logger.warning("Job %s refusé : %s", job["id"], exc)
+        logger.warning("Job %s refused: %s", job["id"], exc)
     except NotReady as exc:
         job["status"], job["message"] = "refused", str(exc)
-        logger.warning("Job %s refusé : %s", job["id"], exc)
-    except Exception as exc:                         # noqa: BLE001 — le détail est dans les logs et le run
-        logger.exception("Job %s en échec.", job["id"])
+        logger.warning("Job %s refused: %s", job["id"], exc)
+    except Exception as exc:                         # noqa: BLE001 — the detail is in the logs and the run
+        logger.exception("Job %s failed.", job["id"])
         job["status"], job["error"] = "failed", f"{type(exc).__name__}: {exc}"
     finally:
         job["finished_at"] = _now()
@@ -98,7 +98,7 @@ def _execute(job: dict, fn: Callable[[Any, dict], None]) -> None:
 
 def _start(kind: str, trigger: str, params: dict, fn: Callable[[Any, dict], None], wait: bool) -> dict:
     if not _lock.acquire(blocking=False):
-        raise Busy("Un traitement est déjà en cours.")
+        raise Busy("A task is already running.")
     job = _register(kind, trigger, params)
     if wait:
         _execute(job, fn)
@@ -107,28 +107,28 @@ def _start(kind: str, trigger: str, params: dict, fn: Callable[[Any, dict], None
     return _public(job)
 
 
-# --- traitements --------------------------------------------------------------------------------------------------
+# --- tasks --------------------------------------------------------------------------------------------------
 
 def _analysis(conn, job: dict) -> None:
     loaded = results.load_active_baseline(conn)
     if loaded is None:
-        raise NotReady("Aucune baseline active : lancer POST /baseline une fois l'encodage du corpus terminé.")
+        raise NotReady("No active baseline: run POST /baseline once the corpus encoding is finished.")
     baseline, info = loaded
     job["run_id"] = run_analysis(conn, baseline, info, trigger=job["trigger"])
 
 
 def _baseline(conn, job: dict) -> None:
     b = build_baseline(conn, name=job["params"].get("name"), force=bool(job["params"].get("force")))
-    job["message"] = f"Baseline #{b.id} « {b.name} » activée."
+    job["message"] = f"Baseline #{b.id} '{b.name}' activated."
 
 
 def _projection(conn, job: dict) -> None:
     loaded = results.load_active_baseline(conn)
     if loaded is None:
-        raise NotReady("Aucune baseline active : la projection utilise sa PCA et ses clusters (POST /baseline d'abord).")
+        raise NotReady("No active baseline: the projection uses its PCA (run POST /baseline first).")
     baseline, info = loaded
     pid = build_projection(conn, baseline, info["id"], progress=lambda msg: job.update(message=msg))
-    job["message"] = f"Projection #{pid} enregistrée."
+    job["message"] = f"Projection #{pid} saved."
 
 
 def start_analysis(trigger: str = "manual", wait: bool = False) -> dict:
@@ -144,7 +144,7 @@ def start_projection(trigger: str = "manual", wait: bool = False) -> dict:
 
 
 def start_seen_sync(wait: bool = True) -> None:
-    """Relève les nouveaux embeddings (léger). Ignoré si un traitement est en cours."""
+    """Scans for new embeddings (lightweight). Skipped if a task is running."""
     if not _lock.acquire(blocking=False):
         return
     conn = None
@@ -153,7 +153,7 @@ def start_seen_sync(wait: bool = True) -> None:
         if results.load_active_baseline_info(conn) is not None:
             added = queries.sync_seen(conn, initial=False)
             if added:
-                logger.info("Relevé : %d nouveaux repos encodés.", added)
+                logger.info("Scan: %d newly encoded repos.", added)
     finally:
         if conn is not None:
             conn.close()

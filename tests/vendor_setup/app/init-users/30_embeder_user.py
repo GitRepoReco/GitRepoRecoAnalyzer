@@ -7,7 +7,7 @@ EMBEDER_DB_PASSWORD = os.getenv("EMBEDER_DB_PASSWORD", "embeder_password_change_
 POSTGRES_DB = os.getenv("POSTGRES_DB", "github_data")
 
 def apply(conn) -> None:
-    """Crée et configure l'utilisateur embeder dans la base de données PostgreSQL.
+    """Creates and configures the embeder user in the PostgreSQL database.
     """
     with conn.cursor() as cur:
         ensure_login_role(cur, EMBEDER_DB_USER, EMBEDER_DB_PASSWORD)

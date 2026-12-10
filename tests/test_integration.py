@@ -1,18 +1,18 @@
-"""Test de bout en bout sur un vrai PostgreSQL + pgvector (ignoré si POSTGRES_HOST n'est pas défini).
+"""End-to-end test on a real PostgreSQL + pgvector (skipped if POSTGRES_HOST is not defined).
 
-La base est préparée par le vrai flux de GitRepoSetup (voir dbsetup.py) ; l'analyseur s'y connecte avec le rôle limité
-créé par setup/init-users/40_analyzer_user.py (compte administrateur de test : SEED_POSTGRES_USER / PASSWORD).
-CI : service pgvector/pgvector:pg16. En local :
+The database is prepared by the real GitRepoSetup flow (see dbsetup.py); the analyzer connects to it with the limited role
+created by setup/init-users/40_analyzer_user.py (test administrator account: SEED_POSTGRES_USER / PASSWORD).
+CI: pgvector/pgvector:pg16 service. Locally:
   POSTGRES_HOST=localhost POSTGRES_DB=... POSTGRES_USER=gitAnalyzer POSTGRES_PASSWORD=x \
   SEED_POSTGRES_USER=postgres SEED_POSTGRES_PASSWORD=... ANALYZER_TEST_DESTROY_DB=1 pytest tests/test_integration.py
-Le test DÉTRUIT les schémas github, monitoring, embedding et analyzer de la base ciblée : ne jamais le lancer sur la vraie base.
+The test DESTROYS the github, monitoring, embedding and analyzer schemas of the targeted database: never run it on the real database.
 """
 import os
 
 import pytest
 
 if not os.getenv("POSTGRES_HOST") or os.getenv("ANALYZER_TEST_DESTROY_DB") != "1":
-    pytest.skip("définir POSTGRES_HOST et ANALYZER_TEST_DESTROY_DB=1 (base JETABLE uniquement)", allow_module_level=True)
+    pytest.skip("define POSTGRES_HOST and ANALYZER_TEST_DESTROY_DB=1 (DISPOSABLE database only)", allow_module_level=True)
 
 import seed_synthetic as seed                                  # noqa: E402  (tools/)
 from database.connection import get_connection                 # noqa: E402
@@ -25,7 +25,7 @@ from services.baseline_service import InsufficientData, build_baseline  # noqa: 
 @pytest.fixture(scope="module")
 def db():
     admin = seed.connect()
-    dbsetup.reset(admin, n_base=3000)                          # vrai flux GitRepoSetup + nos 2 fichiers
+    dbsetup.reset(admin, n_base=3000)                          # real GitRepoSetup flow + our 2 files
     yield admin
     admin.close()
 
@@ -73,7 +73,7 @@ def test_build_baseline_and_empty_window_is_skipped(db):
         conn.close()
     status, summary, metrics = _analyze()
     assert status == "skipped" and summary["distribution_checked"] is False
-    assert metrics[("quality", "embedding_coverage")] == "ok"      # le reste est quand même évalué
+    assert metrics[("quality", "embedding_coverage")] == "ok"      # the rest is still evaluated
 
 
 def test_no_drift_window_raises_no_alert(db):
@@ -96,4 +96,4 @@ def test_encoder_change_is_attributed_to_the_encoder(db):
     seed.encoder_change(db, 0.15, 7)
     _, summary, metrics = _analyze()
     assert metrics[("encoder", "same_text_changed_share")] == "alert"
-    assert any("Encodeur modifié" in note for note in summary["interpretation"])
+    assert any("Encoder modified" in note for note in summary["interpretation"])

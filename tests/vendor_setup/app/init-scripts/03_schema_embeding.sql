@@ -1,6 +1,6 @@
 -- ========================================================
 -- 03_schema_embeding.sql
--- Schéma et tables pour l'embedding
+-- Schema and tables for the embedding
 -- ========================================================
 
 CREATE SCHEMA IF NOT EXISTS embedding;
@@ -14,7 +14,7 @@ CREATE TABLE IF NOT EXISTS embedding.repo_embeddings (
     embedded_at    TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 );
 
--- À exécuter APRÈS le chargement des vecteurs (beaucoup plus rapide ainsi).
+-- To be run AFTER the vectors are loaded (much faster that way).
 -- CREATE INDEX IF NOT EXISTS idx_repo_embeddings_hnsw
 --     ON embedding.repo_embeddings
 --     USING hnsw (embedding vector_cosine_ops);

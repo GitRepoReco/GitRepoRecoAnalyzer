@@ -1,4 +1,4 @@
-"""Baseline : structure apprise sur la référence (PCA, clusters, seuils) et sérialisation."""
+"""Baseline: structure learned on the reference (PCA, clusters, thresholds) and serialization."""
 import io
 import json
 from dataclasses import dataclass, field
@@ -9,10 +9,10 @@ from sklearn.decomposition import PCA
 
 from drift.sample import Sample
 
-# Caractéristiques d'entrée conservées pour l'échantillon d'évaluation de la baseline
+# Input features kept for the baseline's evaluation sample
 EVAL_FEATURES = ("stars", "readme_len", "desc_len", "n_topics", "created_year", "language")
 LANGUAGE_VOCAB_SIZE = 30
-# Tranches de stars pour la stratification (le collecteur parcourt le corpus par paliers de stars)
+# Stars bins for stratification (the collector walks through the corpus in stars tiers)
 STAR_BIN_EDGES = np.array([100, 200, 300, 500, 1000, 2000, 5000, 10000, 20000, 50000, 100000])
 
 
@@ -25,14 +25,14 @@ class Baseline:
     name: str
     pca_mean: np.ndarray
     pca_components: np.ndarray       # k x d
-    pca_var: np.ndarray              # variance expliquée par composante
-    centroids: np.ndarray            # c x d, normalisés L2
-    ref_shares: np.ndarray           # part de chaque cluster dans la référence (échantillon eval)
-    novelty_threshold: float         # percentile des distances au centroïde le plus proche (échantillon eval)
-    gamma: float                     # largeur du noyau RBF (heuristique de la médiane)
+    pca_var: np.ndarray              # variance explained per component
+    centroids: np.ndarray            # c x d, L2-normalized
+    ref_shares: np.ndarray           # share of each cluster in the reference (eval sample)
+    novelty_threshold: float         # percentile of the distances to the nearest centroid (eval sample)
+    gamma: float                     # width of the RBF kernel (median heuristic)
     fit_ids: np.ndarray
-    eval_hashes: np.ndarray          # text_hash de l'encodeur pour chaque point de eval (détection de changement d'encodeur)
-    eval: Sample                     # échantillon "propre" servant de côté référence et de calibration
+    eval_hashes: np.ndarray          # encoder text_hash for each eval point (encoder-change detection)
+    eval: Sample                     # "clean" sample serving as the reference side and for calibration
     language_vocab: list[str]
     year_vocab: list[int]
     cluster_labels: list[dict] = field(default_factory=list)
@@ -67,15 +67,15 @@ def fit_baseline(
     seed: int,
     hashes: np.ndarray | None = None,
 ) -> Baseline:
-    """Sépare la référence en deux moitiés : `fit` (apprentissage PCA / k-means) et `eval`.
+    """Splits the reference into two halves: `fit` (PCA / k-means training) and `eval`.
 
-    Toutes les comparaisons et la calibration se font sur `eval`, jamais vue à l'apprentissage :
-    sans cela, les points de référence seraient "in-sample" et les nouveaux points "out-of-sample",
-    ce qui fausserait (biais optimiste) toutes les distances au centroïde.
+    All comparisons and the calibration are done on `eval`, never seen during training:
+    without it, the reference points would be "in-sample" and the new points "out-of-sample",
+    which would skew (optimistic bias) all the distances to the centroid.
     """
     n = len(ids)
     if n < 200:
-        raise ValueError(f"Référence trop petite ({n} vecteurs) pour apprendre une baseline.")
+        raise ValueError(f"Reference too small ({n} vectors) to learn a baseline.")
     rng = np.random.default_rng(seed)
     perm = rng.permutation(n)
     half = n // 2
@@ -89,7 +89,7 @@ def fit_baseline(
     km = KMeans(n_clusters=k_clusters, n_init=3, random_state=seed).fit(X_fit)
     centroids = km.cluster_centers_ / np.maximum(np.linalg.norm(km.cluster_centers_, axis=1, keepdims=True), 1e-12)
 
-    # Heuristique de la médiane pour la largeur du noyau RBF du MMD (distance² = 2 - 2cos sur vecteurs unitaires)
+    # Median heuristic for the width of the MMD's RBF kernel (distance² = 2 - 2cos on unit vectors)
     sub = X_fit[rng.choice(half, size=min(1000, half), replace=False)]
     sq = np.clip(2.0 - 2.0 * (sub @ sub.T), 0.0, None)
     median_sq = float(np.median(sq[np.triu_indices_from(sq, k=1)]))
@@ -116,7 +116,7 @@ def fit_baseline(
 
 
 def label_clusters(b: Baseline, ids: np.ndarray, X: np.ndarray, feats: dict[str, np.ndarray]) -> list[dict]:
-    """Décrit chaque cluster (topics et langages dominants, repos les plus centraux) pour l'interprétation."""
+    """Describes each cluster (dominant topics and languages, most central repos) for interpretation."""
     sims = X @ b.centroids.T
     cluster = sims.argmax(axis=1)
     labels = []
@@ -140,7 +140,7 @@ def label_clusters(b: Baseline, ids: np.ndarray, X: np.ndarray, feats: dict[str,
 
 
 # ----------------------------------------------------------------------------
-# Sérialisation : tableaux numpy -> npz (BYTEA), métadonnées lisibles -> JSONB
+# Serialization: numpy arrays -> npz (BYTEA), readable metadata -> JSONB
 # ----------------------------------------------------------------------------
 
 def to_storage(b: Baseline) -> tuple[bytes, dict]:

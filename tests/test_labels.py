@@ -1,4 +1,4 @@
-"""Noms de clusters (c-TF-IDF) : aucune base de données requise."""
+"""Cluster names (c-TF-IDF): no database required."""
 import numpy as np
 
 from services import cluster_labels as cl
@@ -33,7 +33,7 @@ def test_terms_drop_noise_and_keep_signal():
     t = cl.repo_terms("o/fast-yolo-detector", ["Computer-Vision", "python"], "A simple, fast object detection toolkit.",
                       "```bash\npip install x\n```\n[docs](https://a.b) Detects objects.", "Python")
     assert {"computer-vision", "yolo", "detector", "object detection", "python"} <= t
-    assert not ({"simple", "fast", "the", "pip", "https"} & t) or "fast" not in t      # mots vides et URL écartés
+    assert not ({"simple", "fast", "the", "pip", "https"} & t) or "fast" not in t      # stop words and URLs dropped
     assert not any(x.startswith("http") for x in t)
 
 
@@ -41,7 +41,7 @@ def test_labels_are_distinct_unique_and_meaningful():
     docs, theme = make_docs()
     vocab = cl.build_vocabulary(docs, min_df=4)
     X = cl.term_matrix(docs, vocab)
-    # les clusters = les thèmes, mélangés pour que les identifiants ne suivent pas l'ordre
+    # clusters = the themes, shuffled so that the ids do not follow the order
     perm = np.random.default_rng(1).permutation(len(THEMES))
     cluster = perm[theme]
     counts = cl.cluster_term_counts(X, cluster, len(THEMES))
@@ -51,11 +51,11 @@ def test_labels_are_distinct_unique_and_meaningful():
     for ti, (name, (tags, phrases)) in enumerate(THEMES.items()):
         d = out[int(perm[ti])]
         words = " ".join(d["keywords"])
-        assert any(t in words for t in tags), (name, d)                        # le nom contient un terme propre au thème
+        assert any(t in words for t in tags), (name, d)                        # the name contains a term specific to the theme
         assert len(d["label"].split(" · ")) == 3 and d["short"] == " · ".join(d["label"].split(" · ")[:2])
-        # pas de mot générique en tête : ce sont les mots distinctifs qui gagnent
+        # no generic word first: the distinctive words win
         assert d["keywords"][0] not in ("python", "machine-learning", "deep-learning", "awesome", "tutorial", "api"), d
-    # les trois sous-thèmes de ML se distinguent (le défaut visé : « machine-learning · deep-learning » partout)
+    # the three ML sub-themes are told apart (the targeted flaw: "machine-learning · deep-learning" everywhere)
     ml = [out[int(perm[i])]["label"] for i in (0, 1, 2)]
     assert len(set(ml)) == 3 and not any("machine-learning" in x.split(" · ")[0] for x in ml)
 

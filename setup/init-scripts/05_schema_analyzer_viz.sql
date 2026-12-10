@@ -1,15 +1,15 @@
 -- ========================================================
 -- 05_schema_analyzer_viz.sql
--- Tables de la visualisation des embeddings (projection UMAP en 2D/3D) de GitRepoAnalyzer.
--- Même schéma `analyzer` que 04_schema_analyzer.sql (à exécuter APRÈS lui) : aucune table existante n'est touchée,
--- aucun nouveau rôle (l'utilisateur analyzer a déjà les droits DML sur ce schéma via 40_analyzer_user.py).
--- Idempotent (exécuté à chaque démarrage de gitreporeco-setup). À placer dans app/init-scripts/.
+-- Tables of GitRepoAnalyzer's embeddings visualization (2D/3D UMAP projection).
+-- Same `analyzer` schema as 04_schema_analyzer.sql (to be run AFTER it): no existing table is touched,
+-- no new role (the analyzer user already has DML privileges on this schema via 40_analyzer_user.py).
+-- Idempotent (run at each start of gitreporeco-setup). To be placed in app/init-scripts/.
 -- ========================================================
 
 CREATE SCHEMA IF NOT EXISTS analyzer;
 
 -- --------------------------------------------------------
--- analyzer.projections — une ligne par projection calculée (on ne garde que les dernières)
+-- analyzer.projections — one row per computed projection (only the latest are kept)
 -- --------------------------------------------------------
 CREATE TABLE IF NOT EXISTS analyzer.projections (
     id            BIGSERIAL PRIMARY KEY,
@@ -20,15 +20,15 @@ CREATE TABLE IF NOT EXISTS analyzer.projections (
     n_components  SMALLINT NOT NULL DEFAULT 2,
     n_points      INTEGER NOT NULL,
     params        JSONB NOT NULL DEFAULT '{}'::jsonb,
-    -- clusters (position, taille, étiquette), vocabulaire des langages, bornes, durées...
+    -- clusters (position, size, label), language vocabulary, bounds, durations...
     meta          JSONB NOT NULL DEFAULT '{}'::jsonb
 );
 
 CREATE INDEX IF NOT EXISTS idx_analyzer_projections_created ON analyzer.projections (created_at DESC);
 
 -- --------------------------------------------------------
--- analyzer.projection_points — un point par repo et par projection
--- Pas de clé étrangère vers github / embedding : aucune dépendance imposée aux autres services.
+-- analyzer.projection_points — one point per repo and per projection
+-- No foreign key to github / embedding: no dependency imposed on the other services.
 -- --------------------------------------------------------
 CREATE TABLE IF NOT EXISTS analyzer.projection_points (
     projection_id  BIGINT NOT NULL REFERENCES analyzer.projections(id) ON DELETE CASCADE,

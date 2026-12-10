@@ -1,24 +1,24 @@
 -- ========================================================
 -- 00_extensions.sql
--- Active les extensions PostgreSQL recommandées pour GitRepoReco
+-- Enables the recommended PostgreSQL extensions for GitRepoReco
 -- ========================================================
 
--- Support des identifiants UUID
+-- UUID identifier support
 CREATE EXTENSION IF NOT EXISTS "uuid-ossp";
 
--- Recherche textuelle avancée, trigrammes et similarité textuelle
+-- Advanced text search, trigrams and text similarity
 CREATE EXTENSION IF NOT EXISTS "pg_trgm";
 
--- Support des embeddings vectoriels pour les recommandations (pgvector)
+-- Vector embeddings support for recommendations (pgvector)
 DO $$
 BEGIN
     IF EXISTS (
         SELECT 1 FROM pg_available_extensions WHERE name = 'vector'
     ) THEN
         CREATE EXTENSION IF NOT EXISTS "vector";
-        RAISE NOTICE 'Extension vector (pgvector) activée avec succès.';
+        RAISE NOTICE 'Extension vector (pgvector) enabled successfully.';
     ELSE
-        RAISE NOTICE 'Extension vector non disponible sur cette image PostgreSQL, ignorée.';
+        RAISE NOTICE 'Extension vector not available on this PostgreSQL image, ignored.';
     END IF;
 END $$;
 

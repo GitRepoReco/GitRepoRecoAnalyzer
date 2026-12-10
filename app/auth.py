@@ -1,10 +1,10 @@
-"""Comptes et jetons. Volontairement sans bcrypt (conflits passlib/bcrypt fréquents, limite de 72 octets) :
+"""Accounts and tokens. Deliberately without bcrypt (frequent passlib/bcrypt conflicts, 72-byte limit):
 
-- mots de passe : scrypt de la bibliothèque standard (hashlib), sel aléatoire par compte, comparaison en temps constant ;
-- jetons : JWT HS256 signés avec un secret (AUTH_SECRET s'il est défini, sinon généré au premier démarrage et conservé
-  dans analyzer.settings), durée limitée, rôle relu en base à chaque requête
-  (retirer un compte ou changer son rôle prend donc effet immédiatement) ;
-- anti force brute : verrouillage temporaire par (IP, compte) après LOGIN_MAX_FAILURES échecs, en mémoire.
+- passwords: scrypt from the standard library (hashlib), random salt per account, constant-time comparison;
+- tokens: HS256 JWTs signed with a secret (AUTH_SECRET if defined, otherwise generated at first startup and kept
+  in analyzer.settings), limited lifetime, role re-read from the database on every request
+  (removing an account or changing its role therefore takes effect immediately);
+- brute-force protection: temporary lock per (IP, account) after LOGIN_MAX_FAILURES failures, in memory.
 """
 import base64
 import hashlib
@@ -24,7 +24,7 @@ import config as cfg
 DBConn = Any
 ROLES = ("viewer", "admin")
 _USERNAME_RE = re.compile(r"[A-Za-z0-9_.-]{3,32}")
-_SCRYPT = {"n": 2 ** 14, "r": 8, "p": 1}     # ~16 Mo, ~50 ms ; maxmem relevé car OpenSSL borne à 32 Mo par défaut
+_SCRYPT = {"n": 2 ** 14, "r": 8, "p": 1}     # ~16 MB, ~50 ms; maxmem raised because OpenSSL caps at 32 MB by default
 _ALGORITHM = "HS256"
 _DUMMY_HASH: str | None = None
 
@@ -43,7 +43,7 @@ def enabled() -> bool:
 
 
 def init_secret(conn: DBConn) -> bool:
-    """Charge (ou crée une fois pour toutes) le secret de signature. False si la base n'est pas encore prête."""
+    """Loads (or creates once and for all) the signing secret. False if the database is not ready yet."""
     global _secret
     if len(cfg.AUTH_SECRET) >= 32:
         _secret = cfg.AUTH_SECRET
@@ -63,12 +63,12 @@ def init_secret(conn: DBConn) -> bool:
 
 def validate_credentials(username: str, password: str) -> None:
     if not _USERNAME_RE.fullmatch(username or ""):
-        raise AuthError("Nom d'utilisateur invalide : 3 à 32 caractères parmi lettres, chiffres, _ . -", 422)
+        raise AuthError("Invalid username: 3 to 32 characters among letters, digits, _ . -", 422)
     if not (10 <= len(password or "") <= 128):
-        raise AuthError("Mot de passe invalide : 10 à 128 caractères.", 422)
+        raise AuthError("Invalid password: 10 to 128 characters.", 422)
 
 
-# --- mots de passe -----------------------------------------------------------------------------------------------
+# --- passwords -----------------------------------------------------------------------------------------------
 
 def hash_password(password: str) -> str:
     salt = secrets.token_bytes(16)
@@ -110,18 +110,18 @@ def _check_not_locked(key: tuple[str, str]) -> None:
         _failures[key] = recent
         if len(recent) >= cfg.LOGIN_MAX_FAILURES:
             wait = int(cfg.LOGIN_LOCK_SECONDS - (now - recent[0])) + 1
-            raise AuthError(f"Trop de tentatives échouées. Réessayer dans {wait} s.", 429)
+            raise AuthError(f"Too many failed attempts. Try again in {wait} s.", 429)
 
 
 def _record_failure(key: tuple[str, str]) -> None:
     with _failures_lock:
         _failures.setdefault(key, []).append(time.time())
-        if len(_failures) > 10_000:                      # borne mémoire
+        if len(_failures) > 10_000:                      # memory bound
             for k in [k for k, v in _failures.items() if not v or time.time() - v[-1] > cfg.LOGIN_LOCK_SECONDS]:
                 _failures.pop(k, None)
 
 
-# --- jetons ------------------------------------------------------------------------------------------------------
+# --- tokens ------------------------------------------------------------------------------------------------------
 
 def create_token(user_id: int, username: str) -> tuple[str, int]:
     now = int(time.time())
@@ -133,10 +133,10 @@ def decode_token(token: str) -> dict:
     try:
         return jwt.decode(token, _secret, algorithms=[_ALGORITHM], options={"require": ["exp", "sub"]})
     except jwt.PyJWTError:
-        raise AuthError("Jeton invalide ou expiré.") from None
+        raise AuthError("Invalid or expired token.") from None
 
 
-# --- comptes (analyzer.users) ---------------------------------------------------------------------------
+# --- accounts (analyzer.users) ---------------------------------------------------------------------------
 
 def _user_row(row) -> dict | None:
     if row is None:
@@ -163,8 +163,8 @@ def get_user_by_id(conn: DBConn, user_id: int) -> dict | None:
 
 
 def register(conn: DBConn, username: str, password: str, role: str = "viewer", first_admin: bool = False) -> dict:
-    """Crée un compte. `first_admin=True` : le compte devient administrateur s'il n'en existe encore aucun
-    (démarrage sans ADMIN_USERNAME)."""
+    """Creates an account. `first_admin=True`: the account becomes administrator if none exists yet
+    (startup without ADMIN_USERNAME)."""
     validate_credentials(username, password)
     if role not in ROLES:
         raise ValueError(role)
@@ -179,7 +179,7 @@ def register(conn: DBConn, username: str, password: str, role: str = "viewer", f
         conn.commit()
     except errors.UniqueViolation:
         conn.rollback()
-        raise AuthError("Ce nom d'utilisateur existe déjà.", 409) from None
+        raise AuthError("This username already exists.", 409) from None
     return {"id": user_id, "username": username, "role": final_role}
 
 
@@ -195,11 +195,11 @@ def login(conn: DBConn, username: str, password: str, client_ip: str) -> dict:
     key = (client_ip, (username or "").lower())
     _check_not_locked(key)
     user = get_user_by_name(conn, username or "")
-    # Le calcul scrypt est fait même si le compte n'existe pas : même durée, pas d'énumération des comptes
+    # The scrypt computation is done even if the account does not exist: same duration, no account enumeration
     ok = verify_password(password or "", user["password_hash"] if user else _dummy_hash())
     if not (user and ok and user["is_active"]):
         _record_failure(key)
-        raise AuthError("Identifiants incorrects.")
+        raise AuthError("Incorrect credentials.")
     with conn.cursor() as cur:
         cur.execute("UPDATE analyzer.users SET last_login_at = now() WHERE id = %s", (user["id"],))
     conn.commit()
@@ -209,19 +209,19 @@ def login(conn: DBConn, username: str, password: str, client_ip: str) -> dict:
 
 
 def ensure_admin(conn: DBConn) -> str:
-    """Crée (ou remet à jour le mot de passe de) l'administrateur défini par ADMIN_USERNAME / ADMIN_PASSWORD."""
+    """Creates (or updates the password of) the administrator defined by ADMIN_USERNAME / ADMIN_PASSWORD."""
     if not cfg.ADMIN_USERNAME or not cfg.ADMIN_PASSWORD:
-        return "non configuré"
+        return "not configured"
     validate_credentials(cfg.ADMIN_USERNAME, cfg.ADMIN_PASSWORD)
     existing = get_user_by_name(conn, cfg.ADMIN_USERNAME)
     if existing is None:
         register(conn, cfg.ADMIN_USERNAME, cfg.ADMIN_PASSWORD, role="admin")
-        return "créé"
+        return "created"
     if existing["role"] != "admin" or not verify_password(cfg.ADMIN_PASSWORD, existing["password_hash"]) \
             or not existing["is_active"]:
         with conn.cursor() as cur:
             cur.execute("UPDATE analyzer.users SET role = 'admin', is_active = TRUE, password_hash = %s "
                         "WHERE id = %s", (hash_password(cfg.ADMIN_PASSWORD), existing["id"]))
         conn.commit()
-        return "mis à jour"
-    return "inchangé"
+        return "updated"
+    return "unchanged"

@@ -1,14 +1,14 @@
-"""Détection de clusters émergents : parmi les repos de la fenêtre qui sont "hors référence" (plus loin de leur
-centroïde que le percentile de référence), HDBSCAN cherche des groupes denses. Quelques points isolés hors
-référence sont normaux (~1 % par construction) ; un groupe dense signale un nouveau sujet qui apparaît."""
+"""Detection of emerging clusters: among the window repos that are "out of reference" (farther from their
+centroid than the reference percentile), HDBSCAN looks for dense groups. A few isolated out-of-
+reference points are normal (~1% by construction); a dense group signals a new topic appearing."""
 import numpy as np
 from sklearn.cluster import HDBSCAN
 
 from drift.sample import Sample
 from drift.structure import Baseline
 
-COHESION_RATIO = 0.9   # cohésion minimale du noyau = 90 % de la compacité typique d'un cluster de référence
-GROW_RATIO = 0.8       # un point rejoint le groupe s'il en est aussi proche que 80 % de cette compacité typique
+COHESION_RATIO = 0.9   # minimum cohesion of the core = 90% of the typical compactness of a reference cluster
+GROW_RATIO = 0.8       # a point joins the group if it is as close to it as 80% of this typical compactness
 
 
 def find_emerging_clusters(
@@ -26,12 +26,12 @@ def find_emerging_clusters(
         return result
 
     result["analyzed"] = True
-    # Espace complet (vecteurs unitaires : distance euclidienne ~ cosinus). On NE passe PAS par la PCA de la baseline :
-    # elle est apprise sur la référence et écrase justement les directions d'un sujet jamais vu.
-    # Peu de points (quelques centaines) : le coût est négligeable.
-    # allow_single_cluster : les points hors référence forment souvent UN seul groupe dominant (un nouveau sujet)
+    # Full space (unit vectors: Euclidean distance ~ cosine). We do NOT go through the baseline's PCA:
+    # it is learned on the reference and precisely crushes the directions of a never-seen topic.
+    # Few points (a few hundred): the cost is negligible.
+    # allow_single_cluster: the out-of-reference points often form ONE single dominant group (a new topic)
     labels = HDBSCAN(min_cluster_size=min_cluster_size, allow_single_cluster=True, copy=True).fit_predict(window.X[novel_idx])
-    # Compacité typique d'un cluster de référence : similarité cosinus moyenne au centroïde le plus proche
+    # Typical compactness of a reference cluster: mean cosine similarity to the nearest centroid
     ref_compactness = float(np.mean(1.0 - ctx.eval.nn_dist))
     clustered = int((labels >= 0).sum())
     result["clustered_share"] = float(clustered / len(novel_idx))
@@ -39,7 +39,7 @@ def find_emerging_clusters(
     result["reference_compactness"] = ref_compactness
     result["rejected_loose"] = 0
 
-    # 1) noyaux denses trouvés par HDBSCAN -> centroïdes, écartés s'ils sont diffus
+    # 1) dense cores found by HDBSCAN -> centroids, dropped if diffuse
     seeds = []
     for lab in sorted(set(labels.tolist()) - {-1}):
         members = novel_idx[labels == lab]
@@ -52,8 +52,8 @@ def find_emerging_clusters(
     if not seeds:
         return result
 
-    # 2) extension : HDBSCAN ne garde que le coeur dense. Chaque point hors référence est rattaché au centroïde le plus
-    #    proche s'il lui est aussi proche qu'un repo typique l'est de son cluster de référence (avec 20 % de marge).
+    # 2) extension: HDBSCAN only keeps the dense core. Each out-of-reference point is attached to the nearest centroid
+    #    if it is as close to it as a typical repo is to its reference cluster (with a 20% margin).
     cents = np.vstack(seeds)
     sims = window.X[novel_idx] @ cents.T
     owner = sims.argmax(axis=1)

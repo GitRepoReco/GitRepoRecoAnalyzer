@@ -1,33 +1,33 @@
-# À ajouter à GitRepoSetup
+# To add to GitRepoSetup
 
-> Mise à jour (profils GitHub) : `init-scripts/05_schema_profiles.sql` (nom utilisé en production) et `init-users/40_analyzer_user.py`
-> sont à jour ici ; les droits sur `profiles` sont aussi ajoutés dans `10_collector_user.py` (DML) et `20_reader_user.py` (lecture).
+> Update (GitHub profiles): `init-scripts/05_schema_profiles.sql` (name used in production) and `init-users/40_analyzer_user.py`
+> are up to date here; the privileges on `profiles` are also added in `10_collector_user.py` (DML) and `20_reader_user.py` (read).
 
-Deux fichiers, à copier tels quels :
+Two files, to be copied as is:
 
-| Fichier | Destination dans GitRepoSetup |
+| File | Destination in GitRepoSetup |
 |---|---|
 | `init-scripts/04_schema_analyzer.sql` | `app/init-scripts/04_schema_analyzer.sql` |
 | `init-users/40_analyzer_user.py` | `app/init-users/40_analyzer_user.py` |
 
-Aucune autre modification de code : `init_db.py` les exécute dans l'ordre alphanumérique (le SQL après `03_schema_embeding.sql`,
-le rôle après `30_embeder_user.py`), comme les autres. Les deux sont idempotents (Setup est rejoué à chaque `up`).
+No other code change: `init_db.py` runs them in alphanumeric order (the SQL after `03_schema_embeding.sql`,
+the role after `30_embeder_user.py`), like the others. Both are idempotent (Setup is replayed on every `up`).
 
-## `docker-compose.yml` de GitRepoSetup
+## GitRepoSetup's `docker-compose.yml`
 
-**1. Donner les identifiants au conteneur d'initialisation** (`gitreporeco-setup`, section `environment`) :
+**1. Give the credentials to the initialization container** (`gitreporeco-setup`, `environment` section):
 
 ```yaml
       ANALYZER_DB_USER: ${ANALYZER_DB_USER:-github_analyzer}
       ANALYZER_DB_PASSWORD: ${ANALYZER_DB_PASSWORD:-analyzer_password_change_me}
 ```
 
-**2. Ajouter le service de l'analyseur** (même style que `gitreporeco-api`). Seuls l'utilisateur et le mot de passe sont
-requis ; la table d'embeddings (`embedding.repo_embeddings`), la base et l'hôte ont les bons défauts :
+**2. Add the analyzer service** (same style as `gitreporeco-api`). Only the user and the password are
+required; the embeddings table (`embedding.repo_embeddings`), the database and the host have the right defaults:
 
 ```yaml
   gitreporeco-analyzer:
-    image: ghcr.io/gitreporeco/gitrepoanalyzer:v1.0.0      # nom = dépôt GitHub en minuscules ; l'image est publiée sur tag vX.Y.Z
+    image: ghcr.io/gitreporeco/gitrepoanalyzer:v1.0.0      # name = lowercase GitHub repository; the image is published on tag vX.Y.Z
     container_name: gitreporeco_analyzer
     restart: unless-stopped
 
@@ -46,7 +46,7 @@ requis ; la table d'embeddings (`embedding.repo_embeddings`), la base et l'hôte
       LOG_LEVEL: ${LOG_LEVEL:-INFO}
 
     ports:
-      - "${ANALYZER_PORT:-8001}:8000"          # 8000 est déjà pris par gitreporeco-api
+      - "${ANALYZER_PORT:-8001}:8000"          # 8000 is already taken by gitreporeco-api
 
     mem_limit: 2g
     cpus: 2
@@ -55,31 +55,31 @@ requis ; la table d'embeddings (`embedding.repo_embeddings`), la base et l'hôte
       - gitreporeco-net
 ```
 
-(Le `HEALTHCHECK` est dans l'image ; `gitreporeco-web` peut dépendre de `gitreporeco-analyzer` avec
-`condition: service_healthy` si besoin.)
+(The `HEALTHCHECK` is in the image; `gitreporeco-web` can depend on `gitreporeco-analyzer` with
+`condition: service_healthy` if needed.)
 
-## `.env` de GitRepoSetup
+## GitRepoSetup's `.env`
 
 ```env
-# Utilisateur dédié GitRepoAnalyzer (lecture seule sur 3 tables + DML sur son schéma `analyzer`)
+# Dedicated GitRepoAnalyzer user (read-only on 3 tables + DML on its `analyzer` schema)
 ANALYZER_DB_USER=github_analyzer
 ANALYZER_DB_PASSWORD=analyzer_password_change_me
 ```
 
-## Droits donnés au rôle (`40_analyzer_user.py`)
+## Privileges given to the role (`40_analyzer_user.py`)
 
-Le script n'utilise que les fonctions existantes de `_role_utils.py` (même forme que `30_embeder_user.py`) :
+The script only uses the existing functions of `_role_utils.py` (same shape as `30_embeder_user.py`):
 
-* `CONNECT` sur la base, puis `revoke_all_schemas` ;
-* `grant_schema_read_only` sur `github` et `embedding` (lecture seule) ;
-* `grant_schema_dml` sur `analyzer` (`SELECT/INSERT/UPDATE/DELETE` + séquences, y compris les futures tables) ;
-* aucun droit de création, aucun accès à `monitoring` ni à `public`.
+* `CONNECT` on the database, then `revoke_all_schemas`;
+* `grant_schema_read_only` on `github` and `embedding` (read-only);
+* `grant_schema_dml` on `analyzer` (`SELECT/INSERT/UPDATE/DELETE` + sequences, including future tables);
+* no creation privilege, no access to `monitoring` or `public`.
 
-Compromis assumé : la lecture porte sur tout le schéma `github` (donc aussi `repository_snapshots` et `collection_progress`,
-dont l'analyseur n'a pas besoin) et sur les futures tables de ces schémas, comme pour `embeder` et `reader`. Si l'on veut
-la lecture limitée aux 3 tables utilisées (`github.repositories`, `github.readmes`, `embedding.repo_embeddings`), il suffit
-d'ajouter à `_role_utils.py` une fonction `grant_table_read_only(cur, schema_name, table_name, username)` (USAGE sur le
-schéma + `GRANT SELECT ON TABLE`) et de l'appeler trois fois à la place des deux `grant_schema_read_only`.
+Accepted trade-off: reading covers the whole `github` schema (hence also `repository_snapshots` and `collection_progress`,
+which the analyzer does not need) and the future tables of these schemas, as for `embeder` and `reader`. If you want
+reading limited to the 3 tables used (`github.repositories`, `github.readmes`, `embedding.repo_embeddings`), simply
+add to `_role_utils.py` a function `grant_table_read_only(cur, schema_name, table_name, username)` (USAGE on the
+schema + `GRANT SELECT ON TABLE`) and call it three times in place of the two `grant_schema_read_only`.
 
-L'index HNSW de `embedding.repo_embeddings` (commenté dans `03_schema_embeding.sql`) accélère les requêtes de voisins
-de l'analyseur : à créer une fois les vecteurs chargés, comme prévu.
+The HNSW index of `embedding.repo_embeddings` (commented out in `03_schema_embeding.sql`) speeds up the analyzer's neighbor
+queries: to be created once the vectors are loaded, as planned.

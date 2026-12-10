@@ -5,13 +5,13 @@ import numpy as np
 
 @dataclass
 class Sample:
-    """Un ensemble de repos avec leurs vecteurs et les quantités dérivées de la baseline.
+    """A set of repos with their vectors and the quantities derived from the baseline.
 
-    X        : embeddings (n x d), normalisés L2 par l'encodeur
+    X        : embeddings (n x d), L2-normalized by the encoder
     Z        : projection PCA (n x k)
-    cluster  : cluster de référence le plus proche (similarité cosinus maximale)
-    nn_dist  : distance cosinus (1 - cos) au centroïde le plus proche -> score de nouveauté
-    feats    : caractéristiques d'entrée (stars, readme_len, language, ...)
+    cluster  : nearest reference cluster (maximum cosine similarity)
+    nn_dist  : cosine distance (1 - cos) to the nearest centroid -> novelty score
+    feats    : input features (stars, readme_len, language, ...)
     """
 
     ids: np.ndarray

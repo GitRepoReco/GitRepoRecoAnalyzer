@@ -1,14 +1,14 @@
 -- ========================================================
 -- 04_schema_analyzer.sql
--- Schéma et tables de GitRepoAnalyzer (suivi du data drift des embeddings)
--- Schéma DÉDIÉ : l'analyseur n'écrit nulle part ailleurs, aucune table existante n'est touchée.
--- Idempotent (exécuté à chaque démarrage de gitreporeco-setup). À placer dans app/init-scripts/.
+-- Schema and tables of GitRepoAnalyzer (tracking of the embeddings' data drift)
+-- DEDICATED schema: the analyzer writes nowhere else, no existing table is touched.
+-- Idempotent (run at each start of gitreporeco-setup). To be placed in app/init-scripts/.
 -- ========================================================
 
 CREATE SCHEMA IF NOT EXISTS analyzer;
 
 -- --------------------------------------------------------
--- analyzer.baselines — photographie figée de la référence (l'encodeur écrase les vecteurs à chaque mise à jour)
+-- analyzer.baselines — frozen snapshot of the reference (the encoder overwrites the vectors on each update)
 -- --------------------------------------------------------
 CREATE TABLE IF NOT EXISTS analyzer.baselines (
     id               BIGSERIAL PRIMARY KEY,
@@ -23,12 +23,12 @@ CREATE TABLE IF NOT EXISTS analyzer.baselines (
     artifacts        BYTEA NOT NULL
 );
 
--- Une seule baseline active à la fois
+-- Only one active baseline at a time
 CREATE UNIQUE INDEX IF NOT EXISTS idx_analyzer_baselines_single_active
     ON analyzer.baselines (is_active) WHERE is_active;
 
 -- --------------------------------------------------------
--- analyzer.runs — une ligne par analyse
+-- analyzer.runs — one row per analysis
 -- --------------------------------------------------------
 CREATE TABLE IF NOT EXISTS analyzer.runs (
     id            BIGSERIAL PRIMARY KEY,
@@ -52,7 +52,7 @@ CREATE INDEX IF NOT EXISTS idx_analyzer_runs_lookup
     ON analyzer.runs (baseline_id, window_axis, window_start, window_end);
 
 -- --------------------------------------------------------
--- analyzer.metrics — une ligne par métrique et par run
+-- analyzer.metrics — one row per metric and per run
 -- --------------------------------------------------------
 CREATE TABLE IF NOT EXISTS analyzer.metrics (
     run_id     BIGINT NOT NULL REFERENCES analyzer.runs(id) ON DELETE CASCADE,
@@ -68,21 +68,21 @@ CREATE TABLE IF NOT EXISTS analyzer.metrics (
 );
 
 -- --------------------------------------------------------
--- analyzer.seen — date de première apparition de chaque embedding.
--- github.repositories.collected_at (réécrit par l'UPSERT du collecteur) et embedding.repo_embeddings.embedded_at
--- (retouché par l'encodeur) ne disent pas quand un repo est réellement arrivé.
--- Pas de clé étrangère vers github / embedding : aucune dépendance imposée aux autres services.
+-- analyzer.seen — date of first appearance of each embedding.
+-- github.repositories.collected_at (rewritten by the collector's UPSERT) and embedding.repo_embeddings.embedded_at
+-- (touched up by the encoder) do not say when a repo really arrived.
+-- No foreign key to github / embedding: no dependency imposed on the other services.
 -- --------------------------------------------------------
 CREATE TABLE IF NOT EXISTS analyzer.seen (
     repository_id  VARCHAR(100) PRIMARY KEY,
     first_seen_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
-    initial        BOOLEAN NOT NULL DEFAULT FALSE      -- déjà encodé à la création de la baseline : jamais « nouveau »
+    initial        BOOLEAN NOT NULL DEFAULT FALSE      -- already encoded when the baseline was created: never "new"
 );
 
 CREATE INDEX IF NOT EXISTS idx_analyzer_seen_first_seen ON analyzer.seen (first_seen_at);
 
 -- --------------------------------------------------------
--- analyzer.users — comptes de l'API de l'analyseur (mots de passe hachés avec scrypt, jamais en clair)
+-- analyzer.users — accounts of the analyzer's API (passwords hashed with scrypt, never in clear text)
 -- --------------------------------------------------------
 CREATE TABLE IF NOT EXISTS analyzer.users (
     id             BIGSERIAL PRIMARY KEY,
@@ -97,7 +97,7 @@ CREATE TABLE IF NOT EXISTS analyzer.users (
 CREATE UNIQUE INDEX IF NOT EXISTS idx_analyzer_users_username ON analyzer.users (lower(username));
 
 -- --------------------------------------------------------
--- analyzer.settings — réglages internes (secret de signature des jetons, généré au premier démarrage)
+-- analyzer.settings — internal settings (token signing secret, generated at first startup)
 -- --------------------------------------------------------
 CREATE TABLE IF NOT EXISTS analyzer.settings (
     key         TEXT PRIMARY KEY,

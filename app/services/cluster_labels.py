@@ -1,16 +1,16 @@
-"""Noms de clusters pour la carte : mots les plus DISTINCTIFS de chaque groupe (c-TF-IDF, comme BERTopic).
+"""Cluster names for the map: the most DISTINCTIVE words of each group (c-TF-IDF, like BERTopic).
 
-Les clusters du data drift (64, nommés par leurs topics GitHub dominants) sont trop grossiers et trop redondants pour une
-carte : « python · machine-learning · deep-learning » revient sur dix groupes. Ici on regroupe plus finement et on
-nomme chaque groupe par ce qui le distingue des autres :
+The data drift clusters (64, named after their dominant GitHub topics) are too coarse and too redundant for a
+map: "python · machine-learning · deep-learning" comes back on ten groups. Here we group more finely and
+name each group by what sets it apart from the others:
 
-- un « document » par repo = ses topics GitHub, les mots de son nom, de sa description et du début de son README
-  (+ bigrammes de la description) ; chaque terme compte une fois par repo, pour qu'un README bavard ne domine pas ;
-- c-TF-IDF (BERTopic) : score(t, c) = tf(t, c) * log(1 + A / f(t)), où tf est la fréquence du terme dans le cluster,
-  f(t) sa fréquence dans tous les clusters et A le nombre moyen de termes par cluster ;
-- étiquette = les 3 meilleurs termes qui ne se recouvrent pas ; deux clusters n'ont jamais la même étiquette.
+- one "document" per repo = its GitHub topics, the words of its name, of its description and of the beginning of its README
+  (+ bigrams of the description); each term counts once per repo, so that a chatty README does not dominate;
+- c-TF-IDF (BERTopic): score(t, c) = tf(t, c) * log(1 + A / f(t)), where tf is the frequency of the term in the cluster,
+  f(t) its frequency across all clusters and A the mean number of terms per cluster;
+- label = the 3 best terms that do not overlap; two clusters never get the same label.
 
-Mémoire : on ne garde que la matrice clusters x vocabulaire (~200 x 50 000 flottants), le texte est lu par lots."""
+Memory: only the clusters x vocabulary matrix is kept (~200 x 50,000 floats), the text is read in batches."""
 import re
 from collections import Counter
 from typing import Iterable
@@ -26,7 +26,7 @@ _CODE = re.compile(r"```.*?```|`[^`]*`", re.S)
 _HTML = re.compile(r"<[^>]+>")
 _SPLIT_NAME = re.compile(r"[-_./\s]+|(?<=[a-z])(?=[A-Z])")
 
-# Mots sans valeur pour distinguer un sujet (anglais + français + vocabulaire GitHub générique)
+# Words with no value for telling a topic apart (English + French + generic GitHub vocabulary; the French list is functional data: it filters French READMEs)
 _STOP = set("""
 a about above after all also am an and any are as at be been being below but by can could did do does doing done down during each
 few for from further had has have having he her here hers him his how i if in into is it its just me more most my no nor not now of
@@ -66,7 +66,7 @@ def _keep(w: str) -> bool:
 
 def repo_terms(full_name: str, topics: Iterable[str] | None, description: str | None, readme_head: str | None,
                language: str | None = None) -> set[str]:
-    """Termes d'un repo (unigrammes + bigrammes de description), chacun une seule fois."""
+    """Terms of a repo (unigrams + description bigrams), each only once."""
     terms: set[str] = set()
     for t in topics or []:
         t = (t or "").lower().strip()
@@ -90,7 +90,7 @@ def repo_terms(full_name: str, topics: Iterable[str] | None, description: str | 
 
 
 def build_vocabulary(docs: Iterable[set[str]], max_terms: int = 60_000, min_df: int = 4) -> dict[str, int]:
-    """Vocabulaire : les termes présents dans au moins `min_df` repos, les `max_terms` plus fréquents."""
+    """Vocabulary: the terms present in at least `min_df` repos, the `max_terms` most frequent."""
     df: Counter[str] = Counter()
     for d in docs:
         df.update(d)
@@ -100,7 +100,7 @@ def build_vocabulary(docs: Iterable[set[str]], max_terms: int = 60_000, min_df: 
 
 
 def term_matrix(docs: list[set[str]], vocab: dict[str, int]) -> sparse.csr_matrix:
-    """Matrice binaire repos x vocabulaire."""
+    """Binary repos x vocabulary matrix."""
     rows, cols = [], []
     for r, d in enumerate(docs):
         for t in d:
@@ -112,14 +112,14 @@ def term_matrix(docs: list[set[str]], vocab: dict[str, int]) -> sparse.csr_matri
 
 
 def cluster_term_counts(X: sparse.csr_matrix, cluster: np.ndarray, n_clusters: int) -> np.ndarray:
-    """Nombre de repos de chaque cluster contenant chaque terme (clusters x vocabulaire, dense float32)."""
+    """Number of repos of each cluster containing each term (clusters x vocabulary, dense float32)."""
     member = sparse.csr_matrix((np.ones(len(cluster), dtype=np.float32), (cluster, np.arange(len(cluster)))),
                                shape=(n_clusters, len(cluster)))
     return np.asarray((member @ X).todense(), dtype=np.float32)
 
 
 def ctfidf(counts: np.ndarray) -> np.ndarray:
-    """c-TF-IDF de BERTopic : tf(t, c) * log(1 + A / f(t))."""
+    """BERTopic's c-TF-IDF: tf(t, c) * log(1 + A / f(t))."""
     totals = np.maximum(counts.sum(axis=1, keepdims=True), 1.0)
     tf = counts / totals
     f = np.maximum(counts.sum(axis=0), 1.0)
@@ -128,7 +128,7 @@ def ctfidf(counts: np.ndarray) -> np.ndarray:
 
 
 def _overlaps(term: str, chosen: list[str]) -> bool:
-    """Un terme qui répète (ou est contenu dans) un terme déjà choisi n'apporte rien à l'étiquette."""
+    """A term that repeats (or is contained in) an already chosen term adds nothing to the label."""
     tw = set(term.replace("-", " ").split())
     for c in chosen:
         cw = set(c.replace("-", " ").split())
@@ -138,12 +138,12 @@ def _overlaps(term: str, chosen: list[str]) -> bool:
 
 
 def _prefix_stem(a: str, b: str) -> bool:
-    """« learning » / « learn » / « learner » : même radical (préfixe commun de 5 lettres)."""
+    """"learning" / "learn" / "learner": same stem (common 5-letter prefix)."""
     return len(a) >= 5 and len(b) >= 5 and a[:5] == b[:5]
 
 
 def pick_terms(scores: np.ndarray, support: np.ndarray, inv_vocab: list[str], min_support: float, k: int = 8) -> list[str]:
-    """Meilleurs termes d'un cluster, sans doublons de sens ; un terme doit couvrir au moins `min_support` repos du cluster."""
+    """Best terms of a cluster, without duplicates of meaning; a term must cover at least `min_support` repos of the cluster."""
     order = np.argsort(-scores)[:200]
     chosen: list[str] = []
     for j in order:
@@ -162,7 +162,7 @@ def pick_terms(scores: np.ndarray, support: np.ndarray, inv_vocab: list[str], mi
 
 def label_clusters(counts: np.ndarray, sizes: np.ndarray, vocab: dict[str, int], n_label: int = 3, n_short: int = 2,
                    n_keywords: int = 8) -> list[dict]:
-    """Pour chaque cluster : `label` (3 termes), `short` (2 termes, pour la carte), `keywords` (8 termes). Étiquettes uniques."""
+    """For each cluster: `label` (3 terms), `short` (2 terms, for the map), `keywords` (8 terms). Unique labels."""
     inv = [None] * len(vocab)
     for t, i in vocab.items():
         inv[i] = t
@@ -171,15 +171,15 @@ def label_clusters(counts: np.ndarray, sizes: np.ndarray, vocab: dict[str, int],
     for c in range(counts.shape[0]):
         min_support = max(2.0, 0.03 * float(sizes[c]))
         kw = pick_terms(scores[c], counts[c], inv, min_support, n_keywords + 6)
-        if not kw:                                                # cluster minuscule ou sans texte : on relâche le support
+        if not kw:                                                # tiny cluster or one without text: the support is relaxed
             kw = pick_terms(scores[c], counts[c], inv, 1.0, n_keywords + 6)
         out.append({"cluster": c, "keywords": kw})
     used: set[str] = set()
-    for it in sorted(out, key=lambda d: -int(sizes[d["cluster"]])):          # les gros clusters choisissent leur nom en premier
+    for it in sorted(out, key=lambda d: -int(sizes[d["cluster"]])):          # the big clusters pick their name first
         kw = it["keywords"]
         take = kw[:n_label]
         i = n_label
-        while " · ".join(take) in used and i < len(kw):                    # collision : on remplace le dernier terme
+        while " · ".join(take) in used and i < len(kw):                    # collision: the last term is replaced
             take = kw[:n_label - 1] + [kw[i]]
             i += 1
         label = " · ".join(take) if take else f"cluster {it['cluster']}"
@@ -195,6 +195,6 @@ def label_clusters(counts: np.ndarray, sizes: np.ndarray, vocab: dict[str, int],
 
 
 def auto_cluster_count(n_points: int) -> int:
-    """Une centaine de clusters pour ~70 000 repos : assez fin pour que les noms diffèrent, assez gros pour rester lisibles."""
+    """About a hundred clusters for ~70,000 repos: fine enough for the names to differ, big enough to stay readable."""
     return int(min(300, max(12, round(n_points / 700))))
 

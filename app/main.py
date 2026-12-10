@@ -1,10 +1,10 @@
-"""GitRepoAnalyzer — API de surveillance des données et du data drift du projet RepoReco (port 8000).
+"""GitRepoAnalyzer — data monitoring and data drift API of the RepoReco project (port 8000).
 
-Même conception que GitRepoAPI : FastAPI + psycopg2, une connexion courte par requête, CORS explicite. En plus :
-un planificateur (thread) qui relève les nouveaux embeddings et lance l'analyse quotidienne, des routes protégées pour
-la déclencher à la main, et des comptes en base.
+Same design as GitRepoAPI: FastAPI + psycopg2, one short connection per request, explicit CORS. In addition:
+a scheduler (thread) that scans for new embeddings and launches the daily analysis, protected routes to
+trigger it by hand, and accounts stored in the database.
 
-Lancer : uvicorn main:app --host 0.0.0.0 --port 8000   (UN SEUL worker : le verrou d'analyse est en mémoire)
+Run: uvicorn main:app --host 0.0.0.0 --port 8000   (A SINGLE worker: the analysis lock is in memory)
 """
 import gzip
 import hmac
@@ -49,7 +49,7 @@ def _configure_logging() -> None:
 @asynccontextmanager
 async def lifespan(_: FastAPI):
     _configure_logging()
-    logger.info("=== GitRepoAnalyzer %s démarré (fenêtre %s sur %d j, utilisateur BDD « %s ») ===",
+    logger.info("=== GitRepoAnalyzer %s started (window %s over %d d, DB user '%s') ===",
                 cfg.APP_VERSION, cfg.WINDOW_AXIS, cfg.WINDOW_DAYS, cfg.POSTGRES_USER)
     thread = None
     try:
@@ -59,29 +59,29 @@ async def lifespan(_: FastAPI):
             if report["analysis_ready"]:
                 n = read_api.reap_stale_runs(conn)
                 if n:
-                    logger.warning("%d run(s) interrompu(s) par un redémarrage clos en échec.", n)
+                    logger.warning("%d run(s) interrupted by a restart closed as failed.", n)
             else:
-                logger.warning("Base non prête pour l'analyse : %s",
+                logger.warning("Database not ready for analysis: %s",
                                "; ".join(report["schemas"] + report["reads"] + report["store"]))
             if report["auth_ready"] and auth.init_secret(conn):
                 if cfg.ADMIN_USERNAME:
-                    logger.info("Compte administrateur %s : %s", cfg.ADMIN_USERNAME, auth.ensure_admin(conn))
+                    logger.info("Administrator account %s: %s", cfg.ADMIN_USERNAME, auth.ensure_admin(conn))
                 elif not auth.has_admin(conn):
-                    logger.warning("Aucun administrateur : le PREMIER compte créé via /auth/register le deviendra "
-                                   "(ou définir ADMIN_USERNAME / ADMIN_PASSWORD).")
+                    logger.warning("No administrator: the FIRST account created via /auth/register will become one "
+                                   "(or define ADMIN_USERNAME / ADMIN_PASSWORD).")
             else:
-                logger.warning("Authentification indisponible, base non prête : %s",
+                logger.warning("Authentication unavailable, database not ready: %s",
                                "; ".join(report["schemas"] + report["auth"]))
         finally:
             conn.close()
-    except Exception:                               # noqa: BLE001 — l'API doit démarrer pour répondre au healthcheck
-        logger.exception("Vérification de démarrage impossible (la base est-elle joignable ?).")
+    except Exception:                               # noqa: BLE001 — the API must start to answer the healthcheck
+        logger.exception("Startup check impossible (is the database reachable?).")
     if cfg.SCHEDULER_ENABLED:
         thread = threading.Thread(target=scheduler.run_forever, args=(_stop,), name="scheduler", daemon=True)
         thread.start()
     yield
     _stop.set()
-    logger.info("Arrêt du service.")
+    logger.info("Service stopped.")
 
 
 app = FastAPI(title="GitRepoReco Analyzer API", version=cfg.APP_VERSION, lifespan=lifespan)
@@ -93,10 +93,10 @@ app.add_middleware(
 )
 
 
-# --- accès base ------------------------------------------------------------------------------------------------------
+# --- database access ------------------------------------------------------------------------------------------------------
 
 def db_unavailable(exc: Exception) -> HTTPException:
-    logger.warning("Requête impossible : %s", exc)
+    logger.warning("Request impossible: %s", exc)
     return HTTPException(status_code=503, detail=f"Unable to query database: {exc.__class__.__name__}")
 
 
@@ -113,10 +113,10 @@ def _with_conn(fn):
         raise HTTPException(status_code=exc.status, detail=exc.message) from None
     except psycopg2.errors.UndefinedTable:
         conn.rollback()
-        raise HTTPException(status_code=503, detail="Base non initialisée : appliquer les scripts GitRepoSetup du dossier setup/ (voir GET /status).")
+        raise HTTPException(status_code=503, detail="Database not initialized: apply the GitRepoSetup scripts of the setup/ folder (see GET /status).")
     except psycopg2.errors.InsufficientPrivilege:
         conn.rollback()
-        raise HTTPException(status_code=503, detail="Droits PostgreSQL insuffisants pour l'analyseur (voir GET /status).")
+        raise HTTPException(status_code=503, detail="Insufficient PostgreSQL privileges for the analyzer (see GET /status).")
     except psycopg2.Error as exc:
         conn.rollback()
         raise db_unavailable(exc) from exc
@@ -124,15 +124,15 @@ def _with_conn(fn):
         conn.close()
 
 
-# --- authentification ----------------------------------------------------------------------------------------------
+# --- authentication ----------------------------------------------------------------------------------------------
 
 def _ensure_auth() -> None:
-    """503 tant que les comptes ne sont pas utilisables ; se rétablit seul dès que GitRepoSetup a créé le schéma."""
+    """503 as long as accounts are not usable; recovers by itself as soon as GitRepoSetup has created the schema."""
     if auth.enabled():
         return
     if not _with_conn(auth.init_secret):
-        raise HTTPException(status_code=503, detail="Authentification indisponible : base non initialisée "
-                                                    "(schéma analyzer créé par GitRepoSetup ? voir GET /status).")
+        raise HTTPException(status_code=503, detail="Authentication unavailable: database not initialized "
+                                                    "(analyzer schema created by GitRepoSetup? see GET /status).")
 
 
 def _current_user(credentials: HTTPAuthorizationCredentials | None) -> dict | None:
@@ -143,29 +143,29 @@ def _current_user(credentials: HTTPAuthorizationCredentials | None) -> dict | No
         claims = auth.decode_token(credentials.credentials)
         user_id = int(claims["sub"])
     except (auth.AuthError, ValueError) as exc:
-        raise HTTPException(status_code=401, detail=getattr(exc, "message", "Jeton invalide."),
+        raise HTTPException(status_code=401, detail=getattr(exc, "message", "Invalid token."),
                             headers={"WWW-Authenticate": "Bearer"}) from None
     user = _with_conn(lambda c: auth.get_user_by_id(c, user_id))
     if user is None or not user["is_active"]:
-        raise HTTPException(status_code=401, detail="Compte inconnu ou désactivé.", headers={"WWW-Authenticate": "Bearer"})
+        raise HTTPException(status_code=401, detail="Unknown or disabled account.", headers={"WWW-Authenticate": "Bearer"})
     return user
 
 
 def require_user(credentials: HTTPAuthorizationCredentials | None = Depends(_bearer)) -> dict:
     user = _current_user(credentials)
     if user is None:
-        raise HTTPException(status_code=401, detail="Authentification requise.", headers={"WWW-Authenticate": "Bearer"})
+        raise HTTPException(status_code=401, detail="Authentication required.", headers={"WWW-Authenticate": "Bearer"})
     return user
 
 
 def require_admin(user: dict = Depends(require_user)) -> dict:
     if user["role"] != "admin":
-        raise HTTPException(status_code=403, detail="Réservé aux administrateurs.")
+        raise HTTPException(status_code=403, detail="Administrators only.")
     return user
 
 
 def read_access(credentials: HTTPAuthorizationCredentials | None = Depends(_bearer)) -> dict | None:
-    """Lecture : ouverte (PUBLIC_READ=1, défaut, comme /monitoring de l'API principale) ou jeton requis."""
+    """Read: open (PUBLIC_READ=1, default, like /monitoring of the main API) or token required."""
     if cfg.PUBLIC_READ:
         return None
     return require_user(credentials)
@@ -177,43 +177,43 @@ class Credentials(BaseModel):
 
 
 class RegisterRequest(Credentials):
-    token: str | None = Field(default=None, max_length=128)      # jeton d'inscription : fixe le rôle (voir REGISTRATION_TOKEN_*)
+    token: str | None = Field(default=None, max_length=128)      # registration token: sets the role (see REGISTRATION_TOKEN_*)
 
 
 def _role_for_token(token: str | None) -> str | None:
-    """Rôle donné par un jeton d'inscription ; None si l'inscription n'est pas soumise à jeton. Lève 403 si le jeton est invalide."""
+    """Role given by a registration token; None if registration is not subject to a token. Raises 403 if the token is invalid."""
     admin, viewer = cfg.REGISTRATION_TOKENS_ADMIN, cfg.REGISTRATION_TOKENS_VIEWER
     if not (admin or viewer):
         return None
     given = (token or "").encode()
-    is_admin = any(hmac.compare_digest(given, t.encode()) for t in admin)       # pas d'arrêt anticipé : durée constante
+    is_admin = any(hmac.compare_digest(given, t.encode()) for t in admin)       # no early exit: constant time
     is_viewer = any(hmac.compare_digest(given, t.encode()) for t in viewer)
     if is_admin:
         return "admin"
     if is_viewer:
         return "viewer"
-    raise HTTPException(status_code=403, detail="Jeton d'inscription invalide.")
+    raise HTTPException(status_code=403, detail="Invalid registration token.")
 
 
 class BaselineRequest(BaseModel):
     name: str | None = Field(default=None, max_length=100)
-    force: bool = False        # passer outre la vérification que le corpus est (presque) entièrement encodé
+    force: bool = False        # bypass the check that the corpus is (almost) fully encoded
 
 
-# --- routes générales ------------------------------------------------------------------------------------------------
+# --- general routes ------------------------------------------------------------------------------------------------
 
 @app.get("/")
 def read_root() -> dict[str, Any]:
     return {
         "service": "GitRepoReco Analyzer API",
-        "message": "Surveillance des données et du data drift. Voir /docs, /status et /drift/latest.",
+        "message": "Data monitoring and data drift. See /docs, /status and /drift/latest.",
     }
 
 
 @app.get("/health")
 def healthcheck() -> dict[str, Any]:
-    """200 si le service répond et que la base est joignable. Une base pas encore prête (table d'embeddings absente...)
-    n'est PAS une panne : le détail est dans /status, et le conteneur ne doit pas être redémarré pour ça."""
+    """200 if the service answers and the database is reachable. A database not yet ready (embeddings table missing...)
+    is NOT an outage: the detail is in /status, and the container must not be restarted for that."""
     try:
         conn = get_connection("api")
     except psycopg2.Error as exc:
@@ -238,7 +238,7 @@ def get_version() -> dict[str, str]:
 
 @app.get("/status")
 def status(_: Any = Depends(read_access)) -> dict[str, Any]:
-    """État détaillé : préparation de la base, baseline active, dernier run, traitement en cours."""
+    """Detailed state: database readiness, active baseline, latest run, running task."""
     def build(conn):
         report = check_database(conn)
         out: dict[str, Any] = {
@@ -265,7 +265,7 @@ def status(_: Any = Depends(read_access)) -> dict[str, Any]:
     return _with_conn(build)
 
 
-# --- résultats de dérive (lecture) -------------------------------------------------------------------------------
+# --- drift results (read) -------------------------------------------------------------------------------
 
 @app.get("/drift/latest")
 def drift_latest(_: Any = Depends(read_access)) -> dict[str, Any]:
@@ -302,14 +302,14 @@ def baselines(_: Any = Depends(read_access)) -> dict[str, Any]:
     return {"count": len(rows), "items": rows}
 
 
-# --- déclenchements (administrateur) -----------------------------------------------------------------------------
+# --- triggers (administrator) -----------------------------------------------------------------------------
 
 def _start(starter, **kwargs) -> dict:
     _ensure_auth()
     report = _with_conn(check_database)
     if not report["analysis_ready"]:
         raise HTTPException(status_code=409, detail={
-            "message": "Base non prête pour l'analyse.",
+            "message": "Database not ready for analysis.",
             "problems": report["schemas"] + report["reads"] + report["store"]})
     try:
         return starter(**kwargs)
@@ -319,20 +319,20 @@ def _start(starter, **kwargs) -> dict:
 
 @app.post("/analyze", status_code=202)
 def trigger_analysis(admin: dict = Depends(require_admin)) -> dict[str, Any]:
-    """Lance une analyse immédiate en arrière-plan (suivre avec GET /jobs/{id} puis /drift/latest)."""
-    logger.info("Analyse manuelle demandée par %s.", admin["username"])
+    """Starts an immediate analysis in the background (follow with GET /jobs/{id} then /drift/latest)."""
+    logger.info("Manual analysis requested by %s.", admin["username"])
     return _start(jobs.start_analysis, trigger="manual")
 
 
 @app.post("/baseline", status_code=202)
 def trigger_baseline(body: BaselineRequest | None = None, admin: dict = Depends(require_admin)) -> dict[str, Any]:
-    """Apprend et active une nouvelle baseline (à faire une fois le corpus entièrement encodé)."""
-    logger.info("Nouvelle baseline demandée par %s.", admin["username"])
+    """Learns and activates a new baseline (to be done once the corpus is fully encoded)."""
+    logger.info("New baseline requested by %s.", admin["username"])
     return _start(jobs.start_baseline, name=body.name if body else None, force=bool(body and body.force),
                   trigger="manual")
 
 
-# --- visualisation : projection UMAP des embeddings -------------------------------------------------------------------
+# --- visualization: UMAP projection of the embeddings -------------------------------------------------------------------
 
 _viz_lock = threading.Lock()
 _viz_cache: dict[str, Any] = {}
@@ -343,7 +343,7 @@ def _gz(obj: Any) -> bytes:
 
 
 def _viz_current(conn) -> dict | None:
-    """Dernière projection, avec ses réponses déjà sérialisées et compressées (150 000 points : on ne les reconstruit pas à chaque requête)."""
+    """Latest projection, with its responses already serialized and compressed (150,000 points: they are not rebuilt on each request)."""
     proj = viz.latest_projection(conn)
     if proj is None:
         return None
@@ -382,13 +382,13 @@ def _viz_response(request: Request, data: bytes, projection_id: int, kind: str) 
 def _viz_or_404(conn) -> dict:
     cur = _viz_current(conn)
     if cur is None:
-        raise HTTPException(status_code=404, detail="Aucune projection calculée : lancer POST /viz/projection.")
+        raise HTTPException(status_code=404, detail="No projection computed: run POST /viz/projection.")
     return cur
 
 
 @app.get("/viz/status")
 def viz_status(_: Any = Depends(read_access)) -> dict[str, Any]:
-    """Disponibilité de la visualisation : tables prêtes, dernière projection, calcul en cours."""
+    """Availability of the visualization: tables ready, latest projection, computation running."""
     def build(conn):
         report = check_database(conn)
         out: dict[str, Any] = {"ready": report["viz_ready"], "problems": report["viz"], "projection": None,
@@ -406,7 +406,7 @@ def viz_status(_: Any = Depends(read_access)) -> dict[str, Any]:
 
 @app.get("/viz/clusters")
 def viz_clusters(_: Any = Depends(read_access)) -> dict[str, Any]:
-    """Clusters de la dernière projection : position, taille, étiquette (topics dominants), langages, exemples."""
+    """Clusters of the latest projection: position, size, label (distinctive words), languages, examples."""
     def build(conn):
         cur = _viz_or_404(conn)
         proj = cur["proj"]
@@ -417,7 +417,7 @@ def viz_clusters(_: Any = Depends(read_access)) -> dict[str, Any]:
 
 @app.get("/viz/points")
 def viz_points(request: Request, _: Any = Depends(read_access)) -> Response:
-    """Tous les points de la dernière projection, en colonnes (ids, x, y, cluster, stars, lang, year), compressés."""
+    """All the points of the latest projection, as columns (ids, x, y, cluster, stars, lang, year), compressed."""
     def build(conn):
         cur = _viz_or_404(conn)
         return _viz_response(request, cur["points"], cur["id"], "points")
@@ -426,7 +426,7 @@ def viz_points(request: Request, _: Any = Depends(read_access)) -> Response:
 
 @app.get("/viz/names")
 def viz_names(request: Request, _: Any = Depends(read_access)) -> Response:
-    """Noms complets (owner/repo), alignés sur /viz/points : chargés à la demande pour la recherche."""
+    """Full names (owner/repo), aligned with /viz/points: loaded on demand for search."""
     def build(conn):
         cur = _viz_or_404(conn)
         return _viz_response(request, cur["names"], cur["id"], "names")
@@ -435,13 +435,13 @@ def viz_names(request: Request, _: Any = Depends(read_access)) -> Response:
 
 @app.post("/viz/projection", status_code=202)
 def trigger_projection(admin: dict = Depends(require_admin)) -> dict[str, Any]:
-    """Calcule une nouvelle projection UMAP en arrière-plan (plusieurs minutes ; suivre avec GET /jobs/{id})."""
-    logger.info("Projection demandée par %s.", admin["username"])
+    """Computes a new UMAP projection in the background (several minutes; follow with GET /jobs/{id})."""
+    logger.info("Projection requested by %s.", admin["username"])
     _ensure_auth()
     report = _with_conn(check_database)
     if not report["viz_ready"]:
         raise HTTPException(status_code=409, detail={
-            "message": "Tables de visualisation absentes : appliquer 05_schema_analyzer_viz.sql (GitRepoSetup).",
+            "message": "Visualization tables missing: apply 05_schema_analyzer_viz.sql (GitRepoSetup).",
             "problems": report["schemas"] + report["reads"] + report["store"] + report["viz"]})
     try:
         return jobs.start_projection(trigger="manual")
@@ -449,7 +449,7 @@ def trigger_projection(admin: dict = Depends(require_admin)) -> dict[str, Any]:
         raise HTTPException(status_code=409, detail=str(exc)) from None
 
 
-# --- profils GitHub (saisie réservée aux administrateurs) ---------------------------------------------------------
+# --- GitHub profiles (entry reserved for administrators) ---------------------------------------------------------
 
 class ProfileRequest(BaseModel):
     login: str = Field(min_length=1, max_length=200, description="GitHub username, @username or profile link")
@@ -464,8 +464,8 @@ def _profile_login(text: str) -> str:
 
 @app.post("/profiles", status_code=202)
 def request_profile(body: ProfileRequest, admin: dict = Depends(require_admin)) -> dict[str, Any]:
-    """Demande la synchronisation d'un profil GitHub : le collecteur récupère ses repos (étoilés, possédés, suivis), puis
-    l'encodeur les vectorise. Suivre avec GET /profiles/{login}. Une demande déjà en attente ou en cours est renvoyée telle quelle."""
+    """Requests the synchronization of a GitHub profile: the collector fetches its repos (starred, owned, followed), then
+    the encoder vectorizes them. Follow with GET /profiles/{login}. A request already pending or running is returned as is."""
     login = _profile_login(body.login)
     _ensure_auth()
     report = _with_conn(check_database)
@@ -474,20 +474,20 @@ def request_profile(body: ProfileRequest, admin: dict = Depends(require_admin)) 
             "message": "Profile tables missing or not accessible: apply 05_schema_profiles.sql and the role scripts (GitRepoSetup).",
             "problems": report["profiles"]})
     request, created = _with_conn(lambda c: profiles.create_request(c, login, admin["username"]))
-    logger.info("Profil « %s » demandé par %s (%s).", login, admin["username"], "créé" if created else "déjà en cours")
+    logger.info("Profile '%s' requested by %s (%s).", login, admin["username"], "created" if created else "already running")
     return {"login": login, "created": created, "request": request}
 
 
 @app.get("/profiles")
 def list_profiles(limit: int = Query(default=100, ge=1, le=500), _: Any = Depends(read_access)) -> dict[str, Any]:
-    """Profils déjà synchronisés et demandes en attente ou en cours."""
+    """Already synchronized profiles and pending or running requests."""
     rows, active = _with_conn(lambda c: profiles.list_profiles(c, limit))
     return {"count": len(rows), "items": rows, "active_requests": active}
 
 
 @app.get("/profiles/{login}")
 def get_profile(login: str, _: Any = Depends(read_access)) -> dict[str, Any]:
-    """État d'un profil : données synchronisées (nombre de repos par type de lien) et dernière demande."""
+    """State of a profile: synchronized data (number of repos per link type) and latest request."""
     key = _profile_login(login)
     found = _with_conn(lambda c: profiles.get_profile(c, key))
     if found is None:
@@ -504,11 +504,11 @@ def list_jobs(_: dict = Depends(require_user)) -> dict[str, Any]:
 def get_job(job_id: str, _: dict = Depends(require_user)) -> dict[str, Any]:
     job = jobs.get(job_id)
     if job is None:
-        raise HTTPException(status_code=404, detail="Job not found (la liste est vidée au redémarrage).")
+        raise HTTPException(status_code=404, detail="Job not found (the list is cleared on restart).")
     return job
 
 
-# --- comptes -------------------------------------------------------------------------------------------------------
+# --- accounts -------------------------------------------------------------------------------------------------------
 
 def _require_auth_enabled() -> None:
     _ensure_auth()
@@ -516,11 +516,11 @@ def _require_auth_enabled() -> None:
 
 @app.post("/auth/register", status_code=201)
 def register(body: RegisterRequest) -> dict[str, Any]:
-    """Crée un compte. Avec des jetons d'inscription configurés (REGISTRATION_TOKEN_ADMIN / _VIEWER), le jeton fixe le rôle.
-    Sans jeton configuré : « viewer », sauf que sans ADMIN_USERNAME le tout premier compte créé devient administrateur."""
+    """Creates an account. With registration tokens configured (REGISTRATION_TOKEN_ADMIN / _VIEWER), the token sets the role.
+    Without a configured token: "viewer", except that without ADMIN_USERNAME the very first account created becomes administrator."""
     _require_auth_enabled()
     if not cfg.ALLOW_REGISTRATION:
-        raise HTTPException(status_code=403, detail="Inscriptions fermées.")
+        raise HTTPException(status_code=403, detail="Registrations closed.")
     role = _role_for_token(body.token)
     return _with_conn(lambda c: auth.register(c, body.username, body.password, role=role or "viewer",
                                               first_admin=role is None and not cfg.ADMIN_USERNAME))
