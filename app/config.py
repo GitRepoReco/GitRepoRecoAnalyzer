@@ -76,7 +76,13 @@ RECO_OVERLAP_WARN: float = _float("RECO_OVERLAP_WARN", 0.70)
 RECO_OVERLAP_ALERT: float = _float("RECO_OVERLAP_ALERT", 0.50)
 
 # --- Visualization (UMAP projection of the embeddings) ---
-PROJECTION_DIMS: int = _int("PROJECTION_DIMS", 2)                  # 2 (scatter) or 3
+def _dims(value: str) -> tuple[int, ...]:
+    """"2,3" -> (2, 3). Anything but 2 and 3 is ignored; empty/invalid -> both."""
+    out = tuple(sorted({int(x) for x in value.replace(";", ",").split(",") if x.strip() in ("2", "3")}))
+    return out or (2, 3)
+
+
+PROJECTION_DIMS: tuple[int, ...] = _dims(os.getenv("PROJECTION_DIMS", "2,3"))   # projections computed by each job: 2 (scatter), 3, or both
 PROJECTION_NEIGHBORS: int = _int("PROJECTION_NEIGHBORS", 15)      # UMAP: neighborhood size (larger = more global view)
 PROJECTION_MIN_DIST: float = _float("PROJECTION_MIN_DIST", 0.1)   # UMAP: 0 = tightly packed points, 1 = spread out
 PROJECTION_MAX_POINTS: int = _int("PROJECTION_MAX_POINTS", 400_000)   # memory / duration safeguard (sampled beyond this)

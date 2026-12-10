@@ -76,3 +76,9 @@ def test_identical_clusters_still_get_unique_labels():
 
 def test_auto_cluster_count_scales_with_corpus():
     assert cl.auto_cluster_count(500) == 12 and cl.auto_cluster_count(70_000) == 100 and cl.auto_cluster_count(500_000) == 300
+
+
+def test_projection_dims_setting_parsing():
+    import config
+    assert config._dims("2") == (2,) and config._dims("3, 2") == (2, 3) and config._dims("2,3") == (2, 3)
+    assert config._dims("") == (2, 3) and config._dims("5,x") == (2, 3) and config._dims("3") == (3,)

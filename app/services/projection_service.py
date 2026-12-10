@@ -68,10 +68,11 @@ def _examples(Z: np.ndarray, centers: np.ndarray, cluster: np.ndarray, names: li
     return out
 
 
-def build_projection(conn, baseline: Baseline, baseline_id: int | None, progress=None) -> int:
+def build_projection(conn, baseline: Baseline, baseline_id: int | None, progress=None) -> list[int]:
+    """Projects all the embeddings once per dimension of cfg.PROJECTION_DIMS (default 2D and 3D). The clustering and the names are computed
+    once and shared: a cluster has the same label in both views, only its position differs. Returns the ids of the projections saved."""
     t0 = time.time()
     say = progress or (lambda msg: None)
-    dims = cfg.PROJECTION_DIMS if cfg.PROJECTION_DIMS in (2, 3) else 2
     rng = np.random.default_rng(cfg.RANDOM_SEED)
 
     ids = queries.fetch_embedded_ids(conn)
@@ -107,53 +108,57 @@ def build_projection(conn, baseline: Baseline, baseline_id: int | None, progress
     cluster = km.labels_.astype(np.int16)
     centers = km.cluster_centers_.astype(np.float32)
 
-    # 2) UMAP (deterministic: random_state fixed, which prevents it from using several cores; acceptable for a background job)
-    say("computing UMAP")
-    emb = _umap(dims, cfg.RANDOM_SEED).fit_transform(Z).astype(np.float32)
-    logger.info("Projection: UMAP %dD in %.0f s.", dims, time.time() - t_load)
-
-    # 3) display attributes (without README) + language vocabulary
+    # 2) display attributes (without README) + language vocabulary
     attrs = queries.fetch_viz_attrs(conn, kept)
     langs = [(attrs.get(i) or (None, None, None, None))[2] or "unknown" for i in kept]
     top = [lang for lang, _ in Counter(langs).most_common(LANGUAGE_VOCAB)]
     top_set = set(top)
 
-    points = []
-    for j, repo_id in enumerate(kept):
-        name, stars, _, year = attrs.get(repo_id) or (repo_id, 0, None, None)
-        points.append((
-            repo_id, name or repo_id, float(emb[j, 0]), float(emb[j, 1]), float(emb[j, 2]) if dims == 3 else None,
-            int(cluster[j]), int(stars or 0), langs[j] if langs[j] in top_set else "other", int(year) if year else None,
-        ))
-
-    # 4) clusters: position (median of their points), size, name (distinctive words), languages, examples
+    # 3) cluster names (distinctive words) and examples: independent of the dimension
     say("naming the clusters")
     names = [attrs.get(i, (i,))[0] or i for i in kept]
     named = {d["cluster"]: d for d in _name_clusters(conn, kept, cluster, k, rng, say)}
     examples = _examples(Z, centers, cluster, names)
-    cluster_meta = []
-    for c in range(k):
-        members = np.where(cluster == c)[0]
-        if len(members) == 0:
-            continue
-        info = named.get(c, {})
-        center = np.median(emb[members], axis=0)
-        top_langs = [lang for lang, _ in Counter(langs[m] for m in members).most_common(3)]
-        label = info.get("label") or f"cluster {c}"
-        cluster_meta.append({
-            "cluster": c, "n": int(len(members)), "x": round(float(center[0]), 3), "y": round(float(center[1]), 3),
-            **({"z": round(float(center[2]), 3)} if dims == 3 else {}),
-            "label": label, "short": info.get("short") or label, "keywords": info.get("keywords", []),
-            "top_topics": info.get("keywords", [])[:5], "top_languages": top_langs, "examples": examples.get(c, []),
-        })
-    mins, maxs = emb.min(axis=0), emb.max(axis=0)
-    meta = {"clusters": cluster_meta, "languages": top + ["other"], "sampled": sampled,
-            "bounds": {"min": [round(float(v), 3) for v in mins], "max": [round(float(v), 3) for v in maxs]},
-            "duration_s": round(time.time() - t0, 1), "n_clusters": len(cluster_meta)}
-    params = {"n_neighbors": cfg.PROJECTION_NEIGHBORS, "min_dist": cfg.PROJECTION_MIN_DIST, "metric": "euclidean",
-              "space": f"PCA-{Z.shape[1]} of the baseline", "seed": cfg.RANDOM_SEED, "clusters": k}
+    members_of = {c: np.where(cluster == c)[0] for c in range(k)}
 
-    say("saving")
-    projection_id = viz.save_projection(conn, baseline_id, dims, params, meta, points)
-    logger.info("Projection #%d saved: %d points, %.0f s in total.", projection_id, len(points), time.time() - t0)
-    return projection_id
+    # 4) one UMAP per dimension, saved as soon as it is computed (the 2D map is usable while the 3D one is still running)
+    saved: list[int] = []
+    for dims in cfg.PROJECTION_DIMS:
+        t_umap = time.time()
+        say(f"computing UMAP {dims}D")
+        emb = _umap(dims, cfg.RANDOM_SEED).fit_transform(Z).astype(np.float32)
+        logger.info("Projection: UMAP %dD in %.0f s.", dims, time.time() - t_umap)
+        points = []
+        for j, repo_id in enumerate(kept):
+            name, stars, _, year = attrs.get(repo_id) or (repo_id, 0, None, None)
+            points.append((
+                repo_id, name or repo_id, float(emb[j, 0]), float(emb[j, 1]), float(emb[j, 2]) if dims == 3 else None,
+                int(cluster[j]), int(stars or 0), langs[j] if langs[j] in top_set else "other", int(year) if year else None,
+            ))
+        cluster_meta = []
+        for c in range(k):
+            members = members_of[c]
+            if len(members) == 0:
+                continue
+            info = named.get(c, {})
+            center = np.median(emb[members], axis=0)
+            top_langs = [lang for lang, _ in Counter(langs[m] for m in members).most_common(3)]
+            label = info.get("label") or f"cluster {c}"
+            cluster_meta.append({
+                "cluster": c, "n": int(len(members)), "x": round(float(center[0]), 3), "y": round(float(center[1]), 3),
+                **({"z": round(float(center[2]), 3)} if dims == 3 else {}),
+                "label": label, "short": info.get("short") or label, "keywords": info.get("keywords", []),
+                "top_topics": info.get("keywords", [])[:5], "top_languages": top_langs, "examples": examples.get(c, []),
+            })
+        mins, maxs = emb.min(axis=0), emb.max(axis=0)
+        meta = {"clusters": cluster_meta, "languages": top + ["other"], "sampled": sampled,
+                "bounds": {"min": [round(float(v), 3) for v in mins], "max": [round(float(v), 3) for v in maxs]},
+                "duration_s": round(time.time() - t0, 1), "n_clusters": len(cluster_meta)}
+        params = {"n_neighbors": cfg.PROJECTION_NEIGHBORS, "min_dist": cfg.PROJECTION_MIN_DIST, "metric": "euclidean",
+                  "space": f"PCA-{Z.shape[1]} of the baseline", "seed": cfg.RANDOM_SEED, "clusters": k}
+        say(f"saving the {dims}D projection")
+        projection_id = viz.save_projection(conn, baseline_id, dims, params, meta, points)
+        saved.append(projection_id)
+        logger.info("Projection #%d (%dD) saved: %d points, %.0f s in total.", projection_id, dims, len(points), time.time() - t0)
+        del emb, points
+    return saved

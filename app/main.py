@@ -335,21 +335,23 @@ def trigger_baseline(body: BaselineRequest | None = None, admin: dict = Depends(
 # --- visualization: UMAP projection of the embeddings -------------------------------------------------------------------
 
 _viz_lock = threading.Lock()
-_viz_cache: dict[str, Any] = {}
+_viz_cache: dict[int, dict[str, Any]] = {}          # per dimension (2 or 3)
+DimsParam = Query(None, ge=2, le=3, description="2 or 3: dimension of the projection. Default: the latest 2D one (or the latest of any dimension).")
 
 
 def _gz(obj: Any) -> bytes:
     return gzip.compress(json.dumps(obj, separators=(",", ":")).encode(), 6)
 
 
-def _viz_current(conn) -> dict | None:
-    """Latest projection, with its responses already serialized and compressed (150,000 points: they are not rebuilt on each request)."""
-    proj = viz.latest_projection(conn)
+def _viz_current(conn, dims: int | None = None) -> dict | None:
+    """Latest projection of the dimension, with its responses already serialized and compressed (150,000 points: they are not rebuilt on each request)."""
+    proj = viz.latest_projection(conn, dims if dims else 2) or (viz.latest_projection(conn) if not dims else None)
     if proj is None:
         return None
     with _viz_lock:
-        if _viz_cache.get("id") == proj["id"]:
-            return _viz_cache
+        cached = _viz_cache.get(proj["n_components"])
+        if cached and cached.get("id") == proj["id"]:
+            return cached
         rows = viz.fetch_points(conn, proj["id"])
         langs = proj["meta"].get("languages", ["other"])
         lidx = {name: i for i, name in enumerate(langs)}
@@ -362,10 +364,10 @@ def _viz_current(conn) -> dict | None:
         }
         if proj["n_components"] == 3:
             points["z"] = [round(r[4] or 0.0, 3) for r in rows]
-        _viz_cache.clear()
-        _viz_cache.update(id=proj["id"], proj=proj, points=_gz(points),
-                          names=_gz({"projection_id": proj["id"], "names": [r[1] for r in rows]}))
-        return _viz_cache
+        entry = {"id": proj["id"], "proj": proj, "points": _gz(points),
+                 "names": _gz({"projection_id": proj["id"], "names": [r[1] for r in rows]})}
+        _viz_cache[proj["n_components"]] = entry
+        return entry
 
 
 def _viz_response(request: Request, data: bytes, projection_id: int, kind: str) -> Response:
@@ -379,36 +381,42 @@ def _viz_response(request: Request, data: bytes, projection_id: int, kind: str) 
     return Response(gzip.decompress(data), media_type="application/json", headers=headers)
 
 
-def _viz_or_404(conn) -> dict:
-    cur = _viz_current(conn)
+def _viz_or_404(conn, dims: int | None = None) -> dict:
+    cur = _viz_current(conn, dims)
     if cur is None:
-        raise HTTPException(status_code=404, detail="No projection computed: run POST /viz/projection.")
+        what = f"{dims}D " if dims else ""
+        raise HTTPException(status_code=404, detail=f"No {what}projection computed: run POST /viz/projection.")
     return cur
 
 
 @app.get("/viz/status")
 def viz_status(_: Any = Depends(read_access)) -> dict[str, Any]:
-    """Availability of the visualization: tables ready, latest projection, computation running."""
+    """Availability of the visualization: tables ready, latest projections, computation running.
+    `projection` = the default one (latest 2D, else latest of any dimension); `projections` = the latest of each dimension, by "2" / "3"."""
     def build(conn):
         report = check_database(conn)
-        out: dict[str, Any] = {"ready": report["viz_ready"], "problems": report["viz"], "projection": None,
+        out: dict[str, Any] = {"ready": report["viz_ready"], "problems": report["viz"], "projection": None, "projections": {},
                                "current_job": jobs.current()}
         if report["viz_ready"]:
-            proj = viz.latest_projection(conn)
-            if proj:
+            def summary(proj):
                 meta = proj.pop("meta")
                 proj.update(n_clusters=len(meta.get("clusters", [])), duration_s=meta.get("duration_s"),
                             sampled=meta.get("sampled", False))
-                out["projection"] = read_api.clean(proj)
+                return read_api.clean(proj)
+            for d in (2, 3):
+                proj = viz.latest_projection(conn, d)
+                if proj:
+                    out["projections"][str(d)] = summary(proj)
+            out["projection"] = out["projections"].get("2") or out["projections"].get("3")
         return out
     return _with_conn(build)
 
 
 @app.get("/viz/clusters")
-def viz_clusters(_: Any = Depends(read_access)) -> dict[str, Any]:
+def viz_clusters(dims: int | None = DimsParam, _: Any = Depends(read_access)) -> dict[str, Any]:
     """Clusters of the latest projection: position, size, label (distinctive words), languages, examples."""
     def build(conn):
-        cur = _viz_or_404(conn)
+        cur = _viz_or_404(conn, dims)
         proj = cur["proj"]
         return {"projection_id": proj["id"], "created_at": proj["created_at"], "dims": proj["n_components"],
                 "n_points": proj["n_points"], "params": proj["params"], **proj["meta"]}
@@ -416,19 +424,19 @@ def viz_clusters(_: Any = Depends(read_access)) -> dict[str, Any]:
 
 
 @app.get("/viz/points")
-def viz_points(request: Request, _: Any = Depends(read_access)) -> Response:
-    """All the points of the latest projection, as columns (ids, x, y, cluster, stars, lang, year), compressed."""
+def viz_points(request: Request, dims: int | None = DimsParam, _: Any = Depends(read_access)) -> Response:
+    """All the points of the latest projection, as columns (ids, x, y, [z], cluster, stars, lang, year), compressed."""
     def build(conn):
-        cur = _viz_or_404(conn)
+        cur = _viz_or_404(conn, dims)
         return _viz_response(request, cur["points"], cur["id"], "points")
     return _with_conn(build)
 
 
 @app.get("/viz/names")
-def viz_names(request: Request, _: Any = Depends(read_access)) -> Response:
-    """Full names (owner/repo), aligned with /viz/points: loaded on demand for search."""
+def viz_names(request: Request, dims: int | None = DimsParam, _: Any = Depends(read_access)) -> Response:
+    """Full names (owner/repo), aligned with /viz/points of the same dimension: loaded on demand for search."""
     def build(conn):
-        cur = _viz_or_404(conn)
+        cur = _viz_or_404(conn, dims)
         return _viz_response(request, cur["names"], cur["id"], "names")
     return _with_conn(build)
 

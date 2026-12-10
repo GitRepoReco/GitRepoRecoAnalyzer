@@ -324,12 +324,18 @@ RepoReco project — AI Master (M2), Université du Mans. See the [GitRepoReco](
 
 ## Visualization: UMAP projection of the embeddings
 
-A job (`POST /viz/projection`, administrator) projects **all** the embeddings to 2D (or 3D, `PROJECTION_DIMS=3`) with
-UMAP. The vectors are read in batches of 2,000 and immediately reduced into the active baseline's 64-dimension PCA, then
+A job (`POST /viz/projection`, administrator) projects **all** the embeddings with UMAP, **once in 2D and once in 3D** (`PROJECTION_DIMS`,
+default `2,3`): the clustering and the cluster names are computed once and shared, so a cluster has the same name in both views. The 2D
+projection is saved as soon as it is computed (the 3D one follows). A 3D UMAP is not a 2D one with one more axis, hence two stored projections;
+the site's 2D/3D slider switches between them. The vectors are read in batches of 2,000 and immediately reduced into the active baseline's 64-dimension PCA, then
 discarded: 150,000 repos fit in ~40 MB
 (safeguard `PROJECTION_MAX_POINTS`, sampled beyond it). Measured UMAP duration on 150,000 points × 64 dimensions: ~2 min
 on 2 cores (numba JIT included). The result is written **only once, in a single transaction**, to
-`analyzer.projections` / `analyzer.projection_points`; only the latest `PROJECTION_KEEP` projections are kept.
+`analyzer.projections` / `analyzer.projection_points`; only the latest `PROJECTION_KEEP` projections **of each dimension** are kept.
+
+`GET /viz/points`, `/viz/clusters` and `/viz/names` take `?dims=2|3` (default: the latest 2D one, else the latest of any dimension; 404 if that
+dimension has not been computed). 3D points carry a `z` column and 3D clusters a `z` position. `GET /viz/status` returns `projection` (default) and
+`projections` (`{"2": …, "3": …}`). Duration: about twice that of a 2D-only job (one UMAP per dimension).
 
 **Clusters and names of the map.** The 64 data-drift clusters are too coarse for a map ("python · machine-learning"
 comes back everywhere). The projection therefore does its own, finer grouping: mini-batch KMeans in the PCA space, with
@@ -355,8 +361,8 @@ No new role: the analyzer role already has DML privileges on the `analyzer` sche
 the `analysis_ready` check: if the file is not applied yet, drift and accounts work as before
 and only `/viz/*` reports it (`GET /viz/status`, `problems`).
 
-Optional variables: `PROJECTION_DIMS` (2), `PROJECTION_NEIGHBORS` (15), `PROJECTION_MIN_DIST` (0.1),
-`PROJECTION_MAX_POINTS` (400,000), `PROJECTION_KEEP` (2), `PROJECTION_CLUSTERS` (0 = auto), `LABEL_README_CHARS` (600), `LABEL_SAMPLE` (30,000), `PROJECTION_INTERVAL` (0 = manual computation only; otherwise
+Optional variables: `PROJECTION_DIMS` (`2,3`; `2` or `3` to compute only one), `PROJECTION_NEIGHBORS` (15), `PROJECTION_MIN_DIST` (0.1),
+`PROJECTION_MAX_POINTS` (400,000), `PROJECTION_KEEP` (2 per dimension), `PROJECTION_CLUSTERS` (0 = auto), `LABEL_README_CHARS` (600), `LABEL_SAMPLE` (30,000), `PROJECTION_INTERVAL` (0 = manual computation only; otherwise
 seconds between two scheduled projections).
 
 ## GitHub profiles

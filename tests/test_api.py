@@ -248,7 +248,7 @@ def test_projection_end_to_end(client, admin_db):
     d = pts.json()
     n = d["n"]
     assert n == st["n_points"] and all(len(d[k]) == n for k in ("ids", "x", "y", "cluster", "stars", "lang", "year"))
-    assert len(set(d["ids"])) == n and "z" not in d
+    assert len(set(d["ids"])) == n and "z" not in d and d["dims"] == 2
     assert client.get("/viz/points", headers={"If-None-Match": pts.headers["etag"]}).status_code == 304
     names = client.get("/viz/names").json()["names"]
     assert len(names) == n and all(isinstance(x, str) and x for x in names[:50])
@@ -260,12 +260,26 @@ def test_projection_end_to_end(client, admin_db):
     assert all(len(k["examples"]) >= 1 for k in c["clusters"])
     assert "other" in c["languages"] and max(d["lang"]) < len(c["languages"])
 
+    # the same job also computed the 3D projection (same points, same clusters and names, a z coordinate)
+    both = client.get("/viz/status").json()
+    assert set(both["projections"]) == {"2", "3"} and both["projection"]["n_components"] == 2
+    assert both["projections"]["3"]["n_points"] == n
+    p3 = client.get("/viz/points?dims=3")
+    assert p3.status_code == 200 and p3.headers["etag"] != pts.headers["etag"]
+    d3 = p3.json()
+    assert d3["dims"] == 3 and d3["ids"] == d["ids"] and len(d3["z"]) == n and d3["cluster"] == d["cluster"]
+    assert client.get("/viz/names?dims=3").json()["names"] == names
+    c3 = client.get("/viz/clusters?dims=3").json()
+    assert c3["dims"] == 3 and all("z" in k for k in c3["clusters"]) and [k["label"] for k in c3["clusters"]] == labels
+    assert client.get("/viz/points?dims=4").status_code == 422
+    assert client.get("/viz/points?dims=2").json()["ids"] == d["ids"] and client.get("/viz/clusters?dims=2").json()["dims"] == 2
+
     for _ in range(cfg.PROJECTION_KEEP + 1):                                  # only the latest projections are kept
         job = _wait(client, headers, client.post("/viz/projection", headers=headers).json()["id"], timeout=300)
         assert job["status"] == "completed", job
     with admin_db.cursor() as cur:
-        cur.execute("SELECT count(*) FROM analyzer.projections")
-        assert cur.fetchone()[0] == cfg.PROJECTION_KEEP
+        cur.execute("SELECT n_components, count(*) FROM analyzer.projections GROUP BY 1 ORDER BY 1")
+        assert cur.fetchall() == [(2, cfg.PROJECTION_KEEP), (3, cfg.PROJECTION_KEEP)]      # KEEP of each dimension
         cur.execute("SELECT count(*) FROM analyzer.projection_points p WHERE NOT EXISTS "
                     "(SELECT 1 FROM analyzer.projections j WHERE j.id = p.projection_id)")
         assert cur.fetchone()[0] == 0                                         # no orphan points

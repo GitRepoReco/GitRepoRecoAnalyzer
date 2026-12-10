@@ -27,20 +27,22 @@ def save_projection(conn: DBConn, baseline_id: int | None, n_components: int, pa
                 "(projection_id, repository_id, full_name, x, y, z, cluster, stars, language, created_year) VALUES %s",
                 [(projection_id, *p) for p in points[i:i + INSERT_PAGE]],
             )
-        cur.execute(
-            "DELETE FROM analyzer.projections WHERE id NOT IN "
-            "(SELECT id FROM analyzer.projections ORDER BY created_at DESC, id DESC LIMIT %s)",
-            (max(cfg.PROJECTION_KEEP, 1),),
+        cur.execute(                                            # the latest PROJECTION_KEEP of EACH dimension (2D and 3D)
+            "DELETE FROM analyzer.projections WHERE n_components = %s AND id NOT IN "
+            "(SELECT id FROM analyzer.projections WHERE n_components = %s ORDER BY created_at DESC, id DESC LIMIT %s)",
+            (n_components, n_components, max(cfg.PROJECTION_KEEP, 1)),
         )
     conn.commit()
     return projection_id
 
 
-def latest_projection(conn: DBConn) -> dict | None:
+def latest_projection(conn: DBConn, dims: int | None = None) -> dict | None:
+    """Latest projection of the given dimension (2 or 3); `None` = the latest of any dimension."""
     with conn.cursor() as cur:
         cur.execute(
             "SELECT id, created_at, baseline_id, model_name, method, n_components, n_points, params, meta "
-            "FROM analyzer.projections ORDER BY created_at DESC, id DESC LIMIT 1"
+            "FROM analyzer.projections WHERE (%s::smallint IS NULL OR n_components = %s) ORDER BY created_at DESC, id DESC LIMIT 1",
+            (dims, dims),
         )
         row = cur.fetchone()
     conn.commit()

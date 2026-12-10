@@ -127,8 +127,8 @@ def _projection(conn, job: dict) -> None:
     if loaded is None:
         raise NotReady("No active baseline: the projection uses its PCA (run POST /baseline first).")
     baseline, info = loaded
-    pid = build_projection(conn, baseline, info["id"], progress=lambda msg: job.update(message=msg))
-    job["message"] = f"Projection #{pid} saved."
+    ids = build_projection(conn, baseline, info["id"], progress=lambda msg: job.update(message=msg))
+    job["message"] = "Projections saved: " + ", ".join(f"#{i}" for i in ids) + "."
 
 
 def start_analysis(trigger: str = "manual", wait: bool = False) -> dict:
