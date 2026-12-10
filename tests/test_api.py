@@ -254,7 +254,10 @@ def test_projection_end_to_end(client, admin_db):
     assert len(names) == n and all(isinstance(x, str) and x for x in names[:50])
     c = client.get("/viz/clusters").json()
     assert c["dims"] == 2 and c["n_points"] == n and sum(k["n"] for k in c["clusters"]) == n
-    assert all({"cluster", "x", "y", "label", "n"} <= set(k) for k in c["clusters"])
+    assert all({"cluster", "x", "y", "label", "n", "short", "keywords", "examples"} <= set(k) for k in c["clusters"])
+    labels = [k["label"] for k in c["clusters"]]
+    assert len(set(labels)) == len(labels) and all(k["label"] and not k["label"].startswith("cluster ") for k in c["clusters"])
+    assert all(len(k["examples"]) >= 1 for k in c["clusters"])
     assert "other" in c["languages"] and max(d["lang"]) < len(c["languages"])
 
     for _ in range(cfg.PROJECTION_KEEP + 1):                                  # on ne garde que les dernières projections

@@ -326,10 +326,21 @@ Projet RepoReco — Master IA (M2), Université du Mans. Voir l'organisation [Gi
 
 Un job (`POST /viz/projection`, administrateur) projette **tous** les embeddings en 2D (ou 3D, `PROJECTION_DIMS=3`) avec
 UMAP. Les vecteurs sont lus par lots de 2 000, réduits tout de suite dans la PCA 64 dimensions de la baseline active et
-affectés à leurs 64 clusters (étiquetés par leurs topics dominants), puis écartés : 150 000 repos tiennent dans ~40 Mo
+écartés : 150 000 repos tiennent dans ~40 Mo
 (garde-fou `PROJECTION_MAX_POINTS`, échantillon au-delà). Durée mesurée de l'UMAP sur 150 000 points × 64 dimensions : ~2 min
 sur 2 cœurs (JIT numba compris). Le résultat est écrit **une seule fois, dans une transaction**, dans
 `analyzer.projections` / `analyzer.projection_points` ; seules les `PROJECTION_KEEP` dernières projections sont conservées.
+
+**Clusters et noms de la carte.** Les 64 clusters du data drift sont trop grossiers pour une carte (« python · machine-learning »
+revient partout). La projection fait donc son propre regroupement, plus fin : KMeans par mini-lots dans l'espace PCA, avec
+~1 cluster pour 700 repos (de 12 à 300 ; `PROJECTION_CLUSTERS` pour le fixer). Chaque cluster est nommé comme le fait BERTopic,
+par ses mots les plus **distinctifs** (c-TF-IDF) plutôt que par les plus fréquents : chaque repo est un « document » (topics
+GitHub, mots du nom, description + bigrammes, début du README nettoyé — `LABEL_README_CHARS`, 600 ; 0 = sans README), chaque
+terme comptant une fois par repo. Le vocabulaire est choisi sur un échantillon (`LABEL_SAMPLE`, 30 000), puis les comptes sont
+faits sur tous les repos par lots. Le nom est formé des 3 meilleurs termes qui ne se recouvrent pas (`label`), la carte affiche
+la version courte à 2 termes (`short`) ; deux clusters n'ont jamais le même nom. `/viz/clusters` renvoie aussi `keywords`
+(8 termes) et `examples` (les repos les plus proches du centre). Surcoût mesuré : ~0,6 ms par repo (~1,5 min pour 150 000).
+Il faut relancer une projection pour obtenir les nouveaux noms.
 
 | Route | Accès | Contenu |
 |---|---|---|
@@ -345,7 +356,7 @@ du contrôle `analysis_ready` : si le fichier n'est pas encore appliqué, la dé
 et seule `/viz/*` le signale (`GET /viz/status`, `problems`).
 
 Variables facultatives : `PROJECTION_DIMS` (2), `PROJECTION_NEIGHBORS` (15), `PROJECTION_MIN_DIST` (0,1),
-`PROJECTION_MAX_POINTS` (400 000), `PROJECTION_KEEP` (2), `PROJECTION_INTERVAL` (0 = calcul manuel uniquement ; sinon
+`PROJECTION_MAX_POINTS` (400 000), `PROJECTION_KEEP` (2), `PROJECTION_CLUSTERS` (0 = auto), `LABEL_README_CHARS` (600), `LABEL_SAMPLE` (30 000), `PROJECTION_INTERVAL` (0 = calcul manuel uniquement ; sinon
 secondes entre deux projections planifiées).
 
 ## Profils GitHub

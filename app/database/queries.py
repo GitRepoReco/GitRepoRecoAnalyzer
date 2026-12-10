@@ -203,6 +203,25 @@ def fetch_viz_attrs(conn: DBConn, ids: list[str]) -> dict[str, tuple]:
     return out
 
 
+def fetch_label_text(conn: DBConn, ids: list[str], readme_chars: int) -> dict[str, tuple]:
+    """Texte court pour nommer les clusters : (full_name, topics, description, début du README, langage)."""
+    out: dict[str, tuple] = {}
+    readme_sql = (f"{_LATEST_README}" if readme_chars > 0 else "")
+    readme_col = "left(rd.content, %s)" if readme_chars > 0 else "NULL"
+    with conn.cursor() as cur:
+        for i in range(0, len(ids), BATCH):
+            params = ([readme_chars] if readme_chars > 0 else []) + [ids[i:i + BATCH]]
+            cur.execute(
+                f"SELECT r.id, r.full_name, r.topics, left(r.description, 400), {readme_col}, r.language "
+                f"FROM github.repositories r {readme_sql} WHERE r.id = ANY(%s)",
+                params,
+            )
+            for row in cur.fetchall():
+                out[row[0]] = (row[1], list(row[2] or []), row[3], row[4], row[5])
+    conn.commit()
+    return out
+
+
 def knn(conn: DBConn, vector: np.ndarray, k: int, exclude_id: str) -> list[tuple[str, float]]:
     """k plus proches voisins (similarité cosinus) d'un vecteur, hors le repo lui-même."""
     with conn.cursor() as cur:

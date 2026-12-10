@@ -81,6 +81,9 @@ PROJECTION_NEIGHBORS: int = _int("PROJECTION_NEIGHBORS", 15)      # UMAP : taill
 PROJECTION_MIN_DIST: float = _float("PROJECTION_MIN_DIST", 0.1)   # UMAP : 0 = points très serrés, 1 = étalés
 PROJECTION_MAX_POINTS: int = _int("PROJECTION_MAX_POINTS", 400_000)   # garde-fou mémoire / durée (échantillon au-delà)
 PROJECTION_MIN_POINTS: int = _int("PROJECTION_MIN_POINTS", 200)
+PROJECTION_CLUSTERS: int = _int("PROJECTION_CLUSTERS", 0)         # clusters de la carte (noms plus fins que ceux du drift) ; 0 = automatique (~1 pour 700 repos, 12 à 300)
+LABEL_README_CHARS: int = _int("LABEL_README_CHARS", 600)         # début du README lu pour nommer les clusters ; 0 = ne pas lire les README
+LABEL_SAMPLE: int = _int("LABEL_SAMPLE", 30_000)                  # repos lus une première fois pour choisir le vocabulaire des noms
 PROJECTION_KEEP: int = _int("PROJECTION_KEEP", 2)                 # projections conservées en base
 PROJECTION_INTERVAL: int = _int("PROJECTION_INTERVAL", 0)         # secondes entre deux projections planifiées ; 0 = manuelles seulement
 
